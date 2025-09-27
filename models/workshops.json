@@ -1,0 +1,7 @@
+[
+  {"name": "Intro to Cloud (AWS Fundamentals)", "skills": ["AWS", "Cloud Computing"], "duration_hours": 4, "cost": 100},
+  {"name": "SQL & Relational Databases", "skills": ["SQL", "PostgreSQL", "Data Modeling"], "duration_hours": 6, "cost": 80},
+  {"name": "React Bootcamp", "skills": ["React", "JavaScript", "HTML", "CSS"], "duration_hours": 8, "cost": 120},
+  {"name": "Machine Learning Practical", "skills": ["Python", "Scikit-learn", "Pandas", "NumPy"], "duration_hours": 12, "cost": 200},
+  {"name": "Docker & Containers", "skills": ["Docker", "Kubernetes"], "duration_hours": 4, "cost": 90}
+]

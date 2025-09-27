@@ -1,0 +1,36 @@
+# Virtual environment
+venv311/
+env/
+.venv/
+venv311
+
+# Python cache files
+__pycache__/
+*.py[cod]
+
+# Distribution / packaging
+*.egg
+*.egg-info/
+dist/
+build/
+*.whl
+
+# IDE/editor files
+.vscode/
+.idea/
+*.iml
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints/
+
+# Logs
+*.log
+
+frontend/node_modules
+backend/venv
+backend/venv_test
+backend/venv311

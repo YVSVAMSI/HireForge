@@ -1,0 +1,182 @@
+from motor.motor_asyncio import AsyncIOMotorClient
+from pymongo import MongoClient
+import os
+from typing import Optional
+import asyncio
+
+class DatabaseService:
+    def __init__(self):
+        # MongoDB connection string - using local MongoDB for development
+        self.mongo_url = os.getenv("MONGODB_URL", "mongodb://localhost:27017")
+        self.database_name = "skill_gap_platform"
+        
+        # Async client for FastAPI
+        self.async_client: Optional[AsyncIOMotorClient] = None
+        self.database = None
+        
+        # Sync client for initialization
+        self.sync_client: Optional[MongoClient] = None
+    
+    async def connect(self):
+        """Connect to MongoDB"""
+        try:
+            self.async_client = AsyncIOMotorClient(self.mongo_url)
+            self.database = self.async_client[self.database_name]
+            
+            # Test connection
+            await self.async_client.admin.command('ping')
+            print("✅ Connected to MongoDB successfully")
+            
+            # Initialize collections and data
+            await self.initialize_database()
+            
+        except Exception as e:
+            print(f"❌ Failed to connect to MongoDB: {e}")
+            print("💡 Make sure MongoDB is running: brew services start mongodb-community")
+            raise e
+    
+    async def disconnect(self):
+        """Disconnect from MongoDB"""
+        if self.async_client:
+            self.async_client.close()
+    
+    async def initialize_database(self):
+        """Initialize database with sample data"""
+        try:
+            # Create collections if they don't exist
+            collections = ["users", "students", "admins", "job_profiles", "companies", "analytics"]
+            
+            for collection_name in collections:
+                if collection_name not in await self.database.list_collection_names():
+                    await self.database.create_collection(collection_name)
+                    print(f"✅ Created collection: {collection_name}")
+            
+            # Initialize sample data
+            await self.initialize_sample_data()
+            
+        except Exception as e:
+            print(f"❌ Failed to initialize database: {e}")
+    
+    async def initialize_sample_data(self):
+        """Initialize sample job profiles and companies"""
+        try:
+            # Sample companies
+            companies = [
+                {
+                    "name": "TechCorp Solutions",
+                    "industry": "Technology",
+                    "size": "Large (1000+ employees)",
+                    "location": "San Francisco, CA",
+                    "description": "Leading technology company specializing in AI and cloud solutions"
+                },
+                {
+                    "name": "DataFlow Inc",
+                    "industry": "Data Analytics",
+                    "size": "Medium (100-500 employees)",
+                    "location": "Austin, TX",
+                    "description": "Data analytics and business intelligence solutions"
+                },
+                {
+                    "name": "CloudScale Systems",
+                    "industry": "Cloud Computing",
+                    "size": "Large (1000+ employees)",
+                    "location": "Seattle, WA",
+                    "description": "Enterprise cloud infrastructure and DevOps solutions"
+                },
+                {
+                    "name": "StartupXYZ",
+                    "industry": "Fintech",
+                    "size": "Small (10-50 employees)",
+                    "location": "New York, NY",
+                    "description": "Innovative fintech startup focused on mobile payments"
+                }
+            ]
+            
+            # Sample job profiles
+            job_profiles = [
+                {
+                    "title": "Software Engineer",
+                    "company": "TechCorp Solutions",
+                    "required_skills": ["Python", "JavaScript", "React", "Node.js", "SQL", "AWS"],
+                    "preferred_skills": ["Docker", "Kubernetes", "Machine Learning", "Git"],
+                    "experience_level": "Mid-level (2-5 years)",
+                    "salary_range": "$80,000 - $120,000",
+                    "location": "San Francisco, CA",
+                    "description": "Full-stack development role focusing on web applications and cloud services"
+                },
+                {
+                    "title": "Data Scientist",
+                    "company": "DataFlow Inc",
+                    "required_skills": ["Python", "Machine Learning", "SQL", "Pandas", "NumPy", "Scikit-learn"],
+                    "preferred_skills": ["TensorFlow", "PyTorch", "AWS", "Docker", "Statistics"],
+                    "experience_level": "Mid-level (2-5 years)",
+                    "salary_range": "$90,000 - $130,000",
+                    "location": "Austin, TX",
+                    "description": "Data analysis and machine learning model development"
+                },
+                {
+                    "title": "DevOps Engineer",
+                    "company": "CloudScale Systems",
+                    "required_skills": ["AWS", "Docker", "Kubernetes", "Linux", "Python", "Terraform"],
+                    "preferred_skills": ["Jenkins", "GitLab CI", "Monitoring", "Security"],
+                    "experience_level": "Senior (5+ years)",
+                    "salary_range": "$100,000 - $150,000",
+                    "location": "Seattle, WA",
+                    "description": "Infrastructure automation and cloud platform management"
+                },
+                {
+                    "title": "Frontend Developer",
+                    "company": "StartupXYZ",
+                    "required_skills": ["React", "JavaScript", "HTML", "CSS", "Git"],
+                    "preferred_skills": ["TypeScript", "Redux", "Webpack", "Testing"],
+                    "experience_level": "Junior (0-2 years)",
+                    "salary_range": "$60,000 - $80,000",
+                    "location": "New York, NY",
+                    "description": "User interface development for fintech applications"
+                },
+                {
+                    "title": "Backend Developer",
+                    "company": "TechCorp Solutions",
+                    "required_skills": ["Python", "Django", "PostgreSQL", "REST APIs", "AWS"],
+                    "preferred_skills": ["FastAPI", "Redis", "Microservices", "Testing"],
+                    "experience_level": "Mid-level (2-5 years)",
+                    "salary_range": "$85,000 - $115,000",
+                    "location": "San Francisco, CA",
+                    "description": "Backend API development and database management"
+                }
+            ]
+            
+            # Insert companies
+            for company in companies:
+                existing = await self.database.companies.find_one({"name": company["name"]})
+                if not existing:
+                    await self.database.companies.insert_one(company)
+                    print(f"✅ Added company: {company['name']}")
+            
+            # Insert job profiles
+            for job in job_profiles:
+                existing = await self.database.job_profiles.find_one({
+                    "title": job["title"], 
+                    "company": job["company"]
+                })
+                if not existing:
+                    await self.database.job_profiles.insert_one(job)
+                    print(f"✅ Added job profile: {job['title']} at {job['company']}")
+            
+            print("✅ Sample data initialization completed")
+            
+        except Exception as e:
+            print(f"❌ Failed to initialize sample data: {e}")
+    
+    async def get_collection(self, collection_name: str):
+        """Get a collection from the database"""
+        return self.database[collection_name]
+
+# Global database instance
+db_service = DatabaseService()
+
+async def get_database():
+    """Get database service instance"""
+    if db_service.database is None:
+        await db_service.connect()
+    return db_service
