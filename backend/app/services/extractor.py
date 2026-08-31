@@ -10,7 +10,6 @@ import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
-# Note: do not execute extraction at import time. All logic must run inside functions/classes.
 
 
 def extract_text_from_file(path: str) -> str:

@@ -141,102 +141,82 @@ An advanced AI-first application that serves as a skill-gap analysis and targete
 }
 ```
 
-## 🚀 Getting Started
+## 🛠 Technology & DevOps Stack
 
-### Prerequisites
-- Python 3.8+
-- Node.js 14+
-- npm or yarn
+- **Frontend**: React (SPA), Tailwind CSS (Premium dashboard UI layout), Axios
+- **Backend**: FastAPI (Python), Motor (Async MongoDB), PyJWT (Auth), Pydantic
+- **Databases**: MongoDB (Storage), Redis (Caching)
+- **AI/ML**: LangChain & FAISS (RAG Chatbot), Sentence Transformers (Semantic Similarity matching), Google Gemini API (Mock Interview reviews & Resume Optimization)
+- **DevOps**: Docker, Docker Compose, GitHub Actions (CI/CD)
+- **QA/Testing**: Pytest (automated unit & integration tests)
 
-### Installation
+---
 
-1. **Backend Setup**:
+## 🚀 Installation & Local Launch
+
+### Option 1: Docker Compose (Recommended)
+You can build and start the frontend, backend, MongoDB database, and Redis cache with a single command:
+
 ```bash
-cd backend
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload
+# Build and start all services
+docker compose up --build
 ```
+Once started:
+- **Frontend Portal**: http://localhost:3000
+- **FastAPI API**: http://localhost:8000
+- **API Swagger Docs**: http://localhost:8000/docs
 
-2. **Frontend Setup**:
+### Option 2: Manual Shell Script Setup
+Ensure MongoDB is installed and running locally, then execute:
 ```bash
-cd frontend
-npm install
-npm start
+chmod +x start_platform_final.sh
+./start_platform_final.sh
 ```
 
-3. **Access the Application**:
-- Frontend: http://localhost:3000
-- Backend API: http://localhost:8000
-- API Documentation: http://localhost:8000/docs
+---
 
-### Usage
+## 🧪 Automated Testing
 
-#### For Students:
-1. Upload your resume (PDF/DOCX)
-2. View your AI-generated skill analysis
-3. Check your ATS score and improvement suggestions
-4. Explore personalized learning recommendations
+We use Pytest to execute backend tests verifying Auth, Parsing, Semantic Matching, and RAG.
 
-#### For Admins:
-1. Create job profiles with required skills
-2. Run gap analysis to identify skill deficiencies
-3. Generate workshop recommendations
-4. Send targeted notifications to students
-5. View analytics and insights
-
-## 🔧 Configuration
-
-### Environment Variables
-Create a `.env` file in the backend directory:
-```
-# Optional: Customize model settings
-SENTENCE_TRANSFORMER_MODEL=all-MiniLM-L6-v2
-ATS_SCORE_WEIGHTS={"keyword": 0.25, "section": 0.20, "metrics": 0.20, "skills": 0.20, "length": 0.15}
+```bash
+# Run pytest tests using the workspace virtual environment
+./venv311/bin/python -m pytest backend/tests/
 ```
 
-### Customizing Skills Database
-Edit `models/canonical_skills.json` to add or modify the canonical skills list.
+---
 
-### Adding Learning Resources
-Modify the `learning_resources` list in `backend/app/services/recommender.py` to add new courses, certifications, or learning materials.
+## 🤖 Core AI Platform Features
 
-## 📈 Performance Metrics
+1. **RAG-based AI Career Assistant**: Chat window remembering previous discussions, querying custom resumes and databases with FAISS vector store. Shows sources references.
+2. **Semantic Job Matching**: Upload plain-text descriptions or check pre-populated jobs. Scores student compatibility using Sentence Transformers.
+3. **AI Resume Optimizer**: Input target roles and get weak bullet points rewritten with strong action verbs and quantified achievements.
+4. **Interactive Mock Interviews**: Generate 5 role-based questions. Submit textual answers for immediate score, feedback, strengths, and weaknesses evaluated by Gemini.
+5. **GitHub Portfolio Analyzer**: Analyzes public repos, README quality, language distribution, consistency, and compares it with resume claims to output suggestions.
 
-The platform provides comprehensive analytics:
-- **Skill Distribution**: Technical vs soft skills across student body
-- **ATS Score Distribution**: Performance levels (Excellent, Good, Fair, Poor)
-- **Top Skills Analysis**: Most common skills among students
-- **Gap Analysis**: Missing skills frequency for specific job roles
+---
 
-## 🔮 Future Enhancements
+## 🚀 Cloud Deployment
 
-- **Real-time Learning Progress Tracking**
-- **Integration with Learning Management Systems**
-- **Advanced NLP Models** (BERT, GPT-based extraction)
-- **Machine Learning Model Training** on historical data
-- **Mobile Application**
-- **Integration with Professional Networks** (LinkedIn, GitHub)
+### Frontend (React)
+Deploy the React frontend on **Vercel** or **Netlify**:
+1. Connect GitHub repository.
+2. Set Build Command: `npm run build`
+3. Set Publish Directory: `build`
 
-## 🤝 Contributing
+### Backend (FastAPI) & Database
+Deploy the backend on **Render**, **Railway**, **Azure**, or **AWS**:
+1. Connect repository.
+2. Set Environment Variables (`MONGODB_URL`, `REDIS_URL`, `GEMINI_API_KEY`, `SECRET_KEY`).
+3. Deploy MongoDB using a managed service like **MongoDB Atlas** and Redis using **Upstash**.
 
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Add tests if applicable
-5. Submit a pull request
+---
 
-## 📄 License
-
-This project is licensed under the MIT License - see the LICENSE file for details.
-
-## 🙏 Acknowledgments
-
-- FastAPI for the robust backend framework
-- React for the modern frontend
-- Sentence Transformers for semantic analysis
-- The open-source community for various ML libraries
+## 🛡️ CI/CD Pipeline
+GitHub Actions automatically runs quality checks on every push to `main` or `master`:
+- Installs dependencies and runs the Pytest suite.
+- Checks frontend static compilations.
+- Verifies Docker builds succeed for both frontend and backend.
 
 ---
 

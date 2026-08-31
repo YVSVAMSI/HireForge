@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.routers import upload, admin, auth, jobs
+from app.routers import upload, jobs, career, integrations, interview, learning, auth
 from app.services.database import db_service
 from app.services.seed_data import seed_database
 import asyncio
@@ -15,11 +15,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
 # Include routers
-app.include_router(auth.router, prefix="/api/auth", tags=["Authentication"])
+app.include_router(auth.router, prefix="/api/auth", tags=["Auth"])
 app.include_router(upload.router, prefix="/api", tags=["Student"])
-app.include_router(admin.router, prefix="/api/admin", tags=["Admin"])
 app.include_router(jobs.router, prefix="/api/jobs", tags=["Jobs & Analytics"])
+app.include_router(career.router, prefix="/api", tags=["Career Dashboard"])
+app.include_router(integrations.router, prefix="/api", tags=["Integrations"])
+app.include_router(interview.router, prefix="/api/interview", tags=["Mock Interview"])
+app.include_router(learning.router, prefix="/api", tags=["Learning & Optimization"])
 
 @app.on_event("startup")
 async def startup_event():

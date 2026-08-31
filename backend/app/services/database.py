@@ -2,6 +2,7 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo import MongoClient
 import os
 from typing import Optional
+from datetime import datetime
 import asyncio
 
 class DatabaseService:
@@ -44,12 +45,17 @@ class DatabaseService:
         """Initialize database with sample data"""
         try:
             # Create collections if they don't exist
-            collections = ["users", "students", "admins", "job_profiles", "companies", "analytics"]
+            collections = ["users", "student_profiles", "user_sessions", "students", "admins", "job_profiles", "companies", "analytics"]
             
             for collection_name in collections:
                 if collection_name not in await self.database.list_collection_names():
                     await self.database.create_collection(collection_name)
                     print(f"✅ Created collection: {collection_name}")
+            
+            # Create indexes
+            await self.database.users.create_index("email", unique=True)
+            await self.database.student_profiles.create_index("user_id", unique=True)
+            await self.database.user_sessions.create_index("refresh_token_hash", unique=True)
             
             # Initialize sample data
             await self.initialize_sample_data()
@@ -164,6 +170,22 @@ class DatabaseService:
                     print(f"✅ Added job profile: {job['title']} at {job['company']}")
             
             print("✅ Sample data initialization completed")
+
+            # Ensure default admin exists for demo
+            from passlib.context import CryptContext
+            pwd = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
+            admin_email = "admin@college.edu"
+            existing_admin = await self.database.users.find_one({"email": admin_email})
+            if not existing_admin:
+                await self.database.users.insert_one({
+                    "email": admin_email,
+                    "password": pwd.hash("admin123"),
+                    "name": "College Administrator",
+                    "role": "admin",
+                    "created_at": datetime.utcnow(),
+                    "is_active": True,
+                })
+                print("✅ Created default admin: admin@college.edu / admin123")
             
         except Exception as e:
             print(f"❌ Failed to initialize sample data: {e}")

@@ -1,38 +1,104 @@
 import React from "react";
-import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { AuthProvider, useAuth } from "./context/AuthContext";
+import Navigation from "./components/Navigation";
+import Footer from "./components/Footer";
+import Home from "./pages/Home";
+import Features from "./pages/Features";
+import Docs from "./pages/Docs";
+import Workspace from "./pages/Workspace";
+import Login from "./pages/Login";
+import Register from "./pages/Register";
+import Onboarding from "./pages/Onboarding";
+import Profile from "./pages/Profile";
 
-// Student Components
-import StudentWelcomePage from "./components/student/WelcomePage";
-import StudentLoginPage from "./components/student/LoginPage";
-import StudentDashboard from "./components/student/StudentDashboard";
+const ProtectedRoute = ({ children, requireSetup = true }) => {
+    const { user, loading } = useAuth();
+    const location = useLocation();
+    
+    if (loading) return null;
+    if (!user) return <Navigate to="/login" replace />;
+    
+    // If they need setup but haven't completed it, redirect to setup
+    if (requireSetup && user.profile_setup_completed === false) {
+        return <Navigate to="/profile/setup" replace />;
+    }
+    
+    return children;
+};
 
-// Admin Components
-import AdminWelcomePage from "./components/admin/WelcomePage";
-import AdminLoginPage from "./components/admin/LoginPage";
-import EnhancedAdminDashboard from "./components/admin/EnhancedAdminDashboard";
+const SetupRoute = ({ children }) => {
+    const { user, loading } = useAuth();
+    if (loading) return null;
+    if (!user) return <Navigate to="/login" replace />;
+    
+    // If they already completed setup, redirect to home
+    if (user.profile_setup_completed === true) {
+        return <Navigate to="/" replace />;
+    }
+    
+    return children;
+};
+
+const AuthRoute = ({ children }) => {
+    const { user, loading } = useAuth();
+    if (loading) return null;
+    
+    if (user) {
+        if (user.profile_setup_completed === false) {
+            return <Navigate to="/profile/setup" replace />;
+        }
+        return <Navigate to="/" replace />;
+    }
+    
+    return children;
+};
+
+const HomeRoute = ({ children }) => {
+    const { user, loading } = useAuth();
+    if (loading) return null;
+    
+    // If logged in but hasn't completed setup, they must setup
+    if (user && user.profile_setup_completed === false) {
+        return <Navigate to="/profile/setup" replace />;
+    }
+    
+    return children;
+};
+
+function AppContent() {
+  return (
+    <div style={{ minHeight: "100vh", background: "#FFFFFF", display: "flex", flexDirection: "column", justifyContent: "space-between", fontFamily: "-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif", color: "#111111", WebkitFontSmoothing: "antialiased" }}>
+      <Navigation />
+      
+      <main style={{ flex: 1 }}>
+        <Routes>
+          <Route path="/" element={<HomeRoute><Home /></HomeRoute>} />
+          
+          <Route path="/features" element={<Features />} />
+          <Route path="/docs" element={<Docs />} />
+          
+          <Route path="/login" element={<AuthRoute><Login /></AuthRoute>} />
+          <Route path="/register" element={<AuthRoute><Register /></AuthRoute>} />
+          
+          <Route path="/profile/setup" element={<SetupRoute><Onboarding /></SetupRoute>} />
+          
+          <Route path="/workspace" element={<ProtectedRoute requireSetup={true}><Workspace /></ProtectedRoute>} />
+          <Route path="/profile" element={<ProtectedRoute requireSetup={true}><Profile /></ProtectedRoute>} />
+        </Routes>
+      </main>
+
+      <Footer />
+    </div>
+  );
+}
 
 export default function App() {
   return (
-    <Router>
-      <div className="App">
-        <Routes>
-          {/* Root route - student welcome */}
-          <Route path="/" element={<StudentWelcomePage />} />
-          
-          {/* Student Routes */}
-          <Route path="/student" element={<StudentWelcomePage />} />
-          <Route path="/student/login" element={<StudentLoginPage />} />
-          <Route path="/student/dashboard" element={<StudentDashboard />} />
-          
-          {/* Admin Routes */}
-          <Route path="/admin" element={<AdminWelcomePage />} />
-          <Route path="/admin/login" element={<AdminLoginPage />} />
-          <Route path="/admin/dashboard" element={<EnhancedAdminDashboard />} />
-          
-          {/* Fallback route */}
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </div>
-    </Router>
+    <AuthProvider>
+      <Router>
+        <AppContent />
+      </Router>
+    </AuthProvider>
   );
 }

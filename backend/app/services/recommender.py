@@ -180,6 +180,40 @@ class ResourceRecommendationEngine:
         scored.sort(key=lambda x: (x["skill_match_count"], x["similarity_score"]), reverse=True)
         return scored[:3]
     
+    def get_weekly_learning_plan(self, student_skills: List[str], target_skills: List[str], career_goal: str = "") -> Dict:
+        """Generate structured weekly learning plan"""
+        missing = list(set(target_skills) - set(student_skills))
+        if not missing:
+            return {"status": "complete", "weeks": [], "message": "All target skills acquired!"}
+
+        resources = self.recommend_resources_for_skills(missing, student_skills)
+        weeks = []
+        skills_per_week = max(1, len(missing) // 4)
+        for week_num in range(1, 5):
+            week_skills = missing[(week_num - 1) * skills_per_week: week_num * skills_per_week]
+            if not week_skills and week_num > 1:
+                break
+            week_resources = [r for r in resources if any(s in r.get("skills", []) for s in week_skills)][:2]
+            weeks.append({
+                "week": week_num,
+                "objectives": [f"Learn {s}" for s in week_skills],
+                "skills": week_skills,
+                "resources": week_resources,
+                "mini_project": f"Build a small project demonstrating {week_skills[0] if week_skills else 'core skills'}",
+                "estimated_hours": sum(r.get("duration_hours", 10) for r in week_resources[:2]) or 10,
+                "certification": week_resources[0].get("title") if week_resources and week_resources[0].get("type") == "certification" else None,
+            })
+        total_hours = sum(w["estimated_hours"] for w in weeks)
+        return {
+            "status": "active",
+            "career_goal": career_goal or "Software Development",
+            "missing_skills": missing,
+            "weeks": weeks,
+            "total_weeks": len(weeks),
+            "total_hours": total_hours,
+            "completion_pct": 0,
+        }
+
     def get_personalized_learning_path(self, student_skills: List[str], target_skills: List[str]) -> Dict:
         """Generate a personalized learning path"""
         missing_skills = list(set(target_skills) - set(student_skills))
