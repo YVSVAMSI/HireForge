@@ -9,7 +9,8 @@ app = FastAPI(title="Skill Gap Platform API", version="2.0.0")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # change in prod
+    allow_origins=["http://localhost:3000", "https://skill-analyzer-kappa.vercel.app", "https://skill-analyzer.vercel.app"],
+    allow_origin_regex="https://.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
