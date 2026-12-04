@@ -12,14 +12,6 @@ services:
     networks:
       - app-network
 
-  redis:
-    image: redis:7.0-alpine
-    container_name: skill_gap_redis
-    ports:
-      - "6379:6379"
-    restart: unless-stopped
-    networks:
-      - app-network
 
   backend:
     build:
@@ -30,7 +22,6 @@ services:
       - "8000:8000"
     environment:
       - MONGODB_URL=mongodb://mongodb:27017
-      - REDIS_URL=redis://redis:6379
       - SECRET_KEY=${SECRET_KEY:-change-me-in-production}
       - GEMINI_API_KEY=${GEMINI_API_KEY}
       - GITHUB_TOKEN=${GITHUB_TOKEN}
@@ -42,7 +33,6 @@ services:
       - backend_data:/app/data
     depends_on:
       - mongodb
-      - redis
     restart: unless-stopped
     networks:
       - app-network

@@ -1,13 +1,25 @@
-venv
-venv311
-venv_test
-__pycache__
-*.pyc
-*.pyo
-*.pyd
-.git
+# Python environments
+venv/
+venv311/
+venv_test/
+.venv/
+
+# Python cache and test artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Git and editor files
+.git/
 .gitignore
 .dockerignore
 .DS_Store
-uploads
-data/faiss_index
+
+# Uploaded files and local vector index
+uploads/
+data/faiss_index/
+
+# Temporary files
+*.bak

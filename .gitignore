@@ -7,30 +7,43 @@ venv311
 # Python cache files
 __pycache__/
 *.py[cod]
-
 # Distribution / packaging
 *.egg
 *.egg-info/
 dist/
 build/
 *.whl
-
 # IDE/editor files
 .vscode/
 .idea/
 *.iml
-
 # OS generated files
 .DS_Store
 Thumbs.db
-
 # Jupyter Notebook checkpoints
 .ipynb_checkpoints/
-
 # Logs
 *.log
-
 frontend/node_modules
 backend/venv
 backend/venv_test
 backend/venv311
+frontend/.env
+backend/uploads/
+backend/data/faiss_index/metadata.json
+backend/.coverage
+backend/htmlcov/
+*.pyc
+*.bak
+fix_*.py
+replace_*.py
+tighten_*.py
+generate_*.py
+revert_*.py
+add_local_storage.py
+remove_feature_btn.py
+
+update_home.py
+update_home_tabs.py
+update_home_tabs_stats.py
+update_tab_overview.py

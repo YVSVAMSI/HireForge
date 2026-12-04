@@ -4,7 +4,6 @@ from dotenv import load_dotenv
 load_dotenv()
 
 MONGODB_URL = os.getenv("MONGODB_URL", "mongodb://localhost:27017")
-REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379")
 SECRET_KEY = os.getenv("SECRET_KEY", "change-me-in-production")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")
