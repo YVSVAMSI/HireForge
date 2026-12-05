@@ -10,6 +10,18 @@ from bson import ObjectId
 router = APIRouter()
 pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
 
+
+def _cookie_settings(request: Request) -> dict:
+    """Use cross-site HTTPS cookie attributes in production; relax for localhost."""
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+    is_https = proto == "https"
+    return {
+        "httponly": True,
+        "secure": is_https,
+        "samesite": "none" if is_https else "lax",
+        "path": "/api/auth",
+    }
+
 class RegisterRequest(BaseModel):
     name: str
     email: EmailStr
@@ -93,11 +105,8 @@ async def login(req: LoginRequest, response: Response, request: Request):
     response.set_cookie(
         key="refresh_token",
         value=refresh_token,
-        httponly=True,
-        secure=False, # Use False for local development
-        samesite="lax",
         max_age=30 * 24 * 60 * 60, # 30 days
-        path="/api/auth"
+        **_cookie_settings(request),
     )
     
     return {
@@ -113,7 +122,7 @@ async def login(req: LoginRequest, response: Response, request: Request):
     }
 
 @router.post("/refresh")
-async def refresh_token(response: Response, refresh_token: str = Cookie(None)):
+async def refresh_token(request: Request, response: Response, refresh_token: str = Cookie(None)):
     if not refresh_token:
         raise HTTPException(status_code=401, detail="Refresh token missing")
         
@@ -153,11 +162,8 @@ async def refresh_token(response: Response, refresh_token: str = Cookie(None)):
     response.set_cookie(
         key="refresh_token",
         value=new_refresh_token,
-        httponly=True,
-        secure=False,
-        samesite="lax",
         max_age=30 * 24 * 60 * 60,
-        path="/api/auth"
+        **_cookie_settings(request),
     )
     
     return {
@@ -166,13 +172,19 @@ async def refresh_token(response: Response, refresh_token: str = Cookie(None)):
     }
 
 @router.post("/logout")
-async def logout(response: Response, refresh_token: str = Cookie(None)):
+async def logout(request: Request, response: Response, refresh_token: str = Cookie(None)):
     if refresh_token:
         db = await get_database()
         token_hash = jwt_service.hash_refresh_token(refresh_token)
         await db.database.user_sessions.delete_many({"refresh_token_hash": token_hash})
         
-    response.delete_cookie(key="refresh_token", path="/api/auth")
+    cookie_opts = _cookie_settings(request)
+    response.delete_cookie(
+        key="refresh_token",
+        path=cookie_opts["path"],
+        samesite=cookie_opts["samesite"],
+        secure=cookie_opts["secure"],
+    )
     return {"message": "Logged out successfully"}
 
 @router.get("/me")

@@ -19,9 +19,13 @@ export default function Register() {
         
         try {
             await register(name, email, password);
-            navigate('/onboarding');
+            navigate('/profile/setup');
         } catch (err) {
-            setError(err.response?.data?.detail || 'Failed to create account. Please try again.');
+            if (err.code === 'ECONNABORTED' || !err.response) {
+                setError('Server is waking up or unreachable. Please wait a few seconds and try again.');
+            } else {
+                setError(err.response?.data?.detail || 'Failed to create account. Please try again.');
+            }
         } finally {
             setLoading(false);
         }

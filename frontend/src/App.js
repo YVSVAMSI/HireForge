@@ -82,6 +82,7 @@ function AppContent() {
           <Route path="/register" element={<AuthRoute><Register /></AuthRoute>} />
           
           <Route path="/profile/setup" element={<SetupRoute><Onboarding /></SetupRoute>} />
+          <Route path="/onboarding" element={<Navigate to="/profile/setup" replace />} />
           
           <Route path="/workspace" element={<ProtectedRoute requireSetup={true}><Workspace /></ProtectedRoute>} />
           <Route path="/profile" element={<ProtectedRoute requireSetup={true}><Profile /></ProtectedRoute>} />

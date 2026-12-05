@@ -20,7 +20,11 @@ export default function Login() {
             await login(email, password);
             navigate('/workspace');
         } catch (err) {
-            setError(err.response?.data?.detail || 'Failed to login. Please try again.');
+            if (err.code === 'ECONNABORTED' || !err.response) {
+                setError('Server is waking up or unreachable. Please wait a few seconds and try again.');
+            } else {
+                setError(err.response?.data?.detail || 'Failed to login. Please try again.');
+            }
         } finally {
             setLoading(false);
         }

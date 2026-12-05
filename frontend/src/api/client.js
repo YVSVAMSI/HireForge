@@ -4,7 +4,8 @@ const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:8000/api';
 
 const client = axios.create({
     baseURL: API_URL,
-    withCredentials: true // Important for sending/receiving refresh token cookies
+    withCredentials: true, // Important for sending/receiving refresh token cookies
+    timeout: 30000 // Prevent infinite loading when backend is unreachable
 });
 
 // Request interceptor to attach access token
@@ -24,9 +25,11 @@ client.interceptors.response.use(
     (response) => response,
     async (error) => {
         const originalRequest = error.config;
+        const url = originalRequest?.url || '';
+        const isAuthEndpoint = url.includes('/auth/login') || url.includes('/auth/register') || url.includes('/auth/refresh');
         
-        // If 401 and we haven't already retried this request
-        if (error.response?.status === 401 && !originalRequest._retry) {
+        // If 401 on a protected request and we haven't already retried
+        if (error.response?.status === 401 && !isAuthEndpoint && !originalRequest._retry) {
             originalRequest._retry = true;
             
             try {

@@ -7,8 +7,8 @@ import asyncio
 
 class DatabaseService:
     def __init__(self):
-        # MongoDB connection string - using local MongoDB for development
-        self.mongo_url = os.getenv("MONGODB_URL", "mongodb://localhost:27017")
+        # Support either MONGODB_URL or MONGO_URI env var
+        self.mongo_url = os.getenv("MONGODB_URL") or os.getenv("MONGO_URI") or "mongodb://localhost:27017"
         self.database_name = "skill_gap_platform"
         
         # Async client for FastAPI
@@ -17,24 +17,39 @@ class DatabaseService:
         
         # Sync client for initialization
         self.sync_client: Optional[MongoClient] = None
+        self._initialized = False
+        self._connect_lock: Optional[asyncio.Lock] = None
     
     async def connect(self):
         """Connect to MongoDB"""
-        try:
-            self.async_client = AsyncIOMotorClient(self.mongo_url)
-            self.database = self.async_client[self.database_name]
-            
-            # Test connection
-            await self.async_client.admin.command('ping')
-            print("✅ Connected to MongoDB successfully")
-            
-            # Initialize collections and data
-            await self.initialize_database()
-            
-        except Exception as e:
-            print(f"❌ Failed to connect to MongoDB: {e}")
-            print("💡 Make sure MongoDB is running: brew services start mongodb-community")
-            raise e
+        if self._connect_lock is None:
+            self._connect_lock = asyncio.Lock()
+        async with self._connect_lock:
+            if self.database is not None and self.async_client is not None:
+                return
+            try:
+                client = AsyncIOMotorClient(
+                    self.mongo_url,
+                    serverSelectionTimeoutMS=5000,
+                    connectTimeoutMS=5000,
+                )
+                # Verify connectivity before marking client/database as ready
+                await client.admin.command('ping')
+                self.async_client = client
+                self.database = client[self.database_name]
+                print("✅ Connected to MongoDB successfully")
+                
+                # Initialize collections and data once
+                if not self._initialized:
+                    await self.initialize_database()
+                    self._initialized = True
+                
+            except Exception as e:
+                self.async_client = None
+                self.database = None
+                print(f"❌ Failed to connect to MongoDB: {e}")
+                print("💡 Check MONGODB_URL and MongoDB Atlas IP allowlist (0.0.0.0/0)")
+                raise e
     
     async def disconnect(self):
         """Disconnect from MongoDB"""

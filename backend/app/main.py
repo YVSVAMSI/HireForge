@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from app.routers import upload, jobs, career, integrations, interview, learning, auth
 from app.services.database import db_service
 from app.services.seed_data import seed_database
@@ -10,7 +11,7 @@ app = FastAPI(title="Skill Gap Platform API", version="2.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000", "https://skill-analyzer-kappa.vercel.app", "https://skill-analyzer.vercel.app"],
-    allow_origin_regex="https://.*\.vercel\.app",
+    allow_origin_regex=r"https://.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -26,15 +27,19 @@ app.include_router(integrations.router, prefix="/api", tags=["Integrations"])
 app.include_router(interview.router, prefix="/api/interview", tags=["Mock Interview"])
 app.include_router(learning.router, prefix="/api", tags=["Learning & Optimization"])
 
-@app.on_event("startup")
-async def startup_event():
-    """Initialize database on startup"""
+async def _init_db_background():
+    """Connect to MongoDB without blocking ASGI port binding on startup."""
     try:
         await db_service.connect()
         print("✅ Database initialized successfully")
     except Exception as e:
         print(f"❌ Database initialization failed: {e}")
-        print("💡 Make sure MongoDB is running: brew services start mongodb-community")
+
+
+@app.on_event("startup")
+async def startup_event():
+    """Schedule database initialization so Uvicorn binds $PORT immediately."""
+    asyncio.create_task(_init_db_background())
 
 @app.on_event("shutdown")
 async def shutdown_event():
@@ -61,13 +66,15 @@ async def root():
 async def health_check():
     """Health check endpoint"""
     try:
-        # Test database connection using Motor client
         if db_service.async_client is None:
             await db_service.connect()
         await db_service.async_client.admin.command('ping')
         return {"status": "healthy", "database": "connected"}
     except Exception as e:
-        return {"status": "unhealthy", "database": "disconnected", "error": str(e)}
+        return JSONResponse(
+            status_code=503,
+            content={"status": "unhealthy", "database": "disconnected", "error": str(e)},
+        )
 
 @app.post("/seed")
 async def seed_data():
