@@ -5,7 +5,7 @@ const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:8000/api';
 const client = axios.create({
     baseURL: API_URL,
     withCredentials: true, // Important for sending/receiving refresh token cookies
-    timeout: 30000 // Prevent infinite loading when backend is unreachable
+    timeout: 65000 // Allow Render free-tier cold starts (up to ~60s) without premature abort
 });
 
 // Request interceptor to attach access token

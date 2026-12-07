@@ -8,6 +8,11 @@ export const AuthProvider = ({ children }) => {
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
+        // Silently wake Render backend on initial page load to avoid cold-start timeouts on login/register
+        const apiUrl = process.env.REACT_APP_API_URL || 'http://localhost:8000/api';
+        const healthUrl = apiUrl.replace(/\/api\/?$/, '') + '/health';
+        fetch(healthUrl).catch(() => {});
+
         const checkAuth = async () => {
             const token = localStorage.getItem('access_token');
             if (!token) {
