@@ -171,14 +171,14 @@ export default function PreparationView({ initialJobId = null }) {
       });
       setMessages(res.data.messages || []);
     } catch (err) {
-      // Remove optimistic message on failure and show the real Gemini error
+      // Remove optimistic message on failure and show the real AI provider error
       setMessages((prev) => prev.slice(0, -1));
       setChatInput(trimmed);
       const detail = err.response?.data?.detail;
       setChatError(
         typeof detail === "string"
           ? detail
-          : "Gemini AI Mentor failed to respond. Check your GEMINI_API_KEY configuration."
+          : "AI Mentor failed to respond. Check your API key configuration on the backend."
       );
     } finally {
       setSending(false);
@@ -421,7 +421,7 @@ export default function PreparationView({ initialJobId = null }) {
                 <div className="px-5 py-4 border-b border-neutral-100 bg-neutral-50 flex flex-wrap justify-between items-center gap-3">
                   <div>
                     <h3 className="text-base font-bold text-neutral-900">
-                      Gemini AI Preparation Mentor — {job.company} ({job.title})
+                      AI Preparation Mentor — {job.company} ({job.title})
                     </h3>
                     <p className="text-xs text-neutral-500">
                       Context-aware mentor using your resume, this job's JD, your skill gaps, and conversation history.
@@ -484,7 +484,7 @@ export default function PreparationView({ initialJobId = null }) {
                                 isUser ? "text-neutral-400" : "text-[#008080]"
                               }`}
                             >
-                              {isUser ? "You" : "Gemini Mentor"}
+                              {isUser ? "You" : "AI Mentor"}
                             </div>
                             <FormattedMessage content={msg.content} />
                           </div>
@@ -495,7 +495,7 @@ export default function PreparationView({ initialJobId = null }) {
                   {sending && (
                     <div className="flex justify-start">
                       <div className="bg-white border border-neutral-200 rounded-2xl px-4 py-3 text-xs text-neutral-500 italic">
-                        Gemini is thinking...
+                        AI Mentor is thinking...
                       </div>
                     </div>
                   )}
@@ -520,7 +520,7 @@ export default function PreparationView({ initialJobId = null }) {
                     type="text"
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
-                    placeholder={`Ask Gemini how to prepare for ${job.title} at ${job.company}...`}
+                    placeholder={`Ask AI Mentor how to prepare for ${job.title} at ${job.company}...`}
                     className="flex-1 px-4 py-3 rounded-xl border border-neutral-200 text-sm focus:outline-none focus:border-neutral-900"
                   />
                   <button

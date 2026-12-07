@@ -10,7 +10,7 @@ export default function Preparation() {
             Job Preparation &amp; AI Mentor
           </h1>
           <p className="text-neutral-600 text-sm">
-            Study your job-specific skill gaps, track roadmap progress, and learn with Gemini AI.
+            Study your job-specific skill gaps, track roadmap progress, and learn with the AI Mentor.
           </p>
         </div>
         <PreparationView />

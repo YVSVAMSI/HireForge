@@ -300,14 +300,14 @@ export default function Home() {
                         <li key={i}>{rec}</li>
                       ))}
                       {recommendations.length === 0 && (
-                        <li>Open Preparation to study core concepts and practice with the Gemini AI Mentor.</li>
+                        <li>Open Preparation to study core concepts and practice with the AI Mentor.</li>
                       )}
                     </ul>
                   </div>
 
                   <div className="pt-2 flex flex-wrap justify-between items-center gap-4 border-t border-neutral-100">
                     <div className="text-xs text-neutral-500">
-                      Ready to start? Your roadmap and Gemini AI Mentor will open with this exact drive loaded.
+                      Ready to start? Your roadmap and AI Mentor will open with this exact drive loaded.
                     </div>
                     <button
                       type="button"
@@ -334,7 +334,7 @@ export default function Home() {
           Prepare for the exact placement drives you qualify for.
         </h1>
         <p style={{ fontSize: 18, color: C.dark, maxWidth: 640, margin: "0 auto 32px", lineHeight: 1.6 }}>
-          Check your academic eligibility, inspect real skill gaps against company job descriptions, and learn with a job-aware Gemini AI Mentor.
+          Check your academic eligibility, inspect real skill gaps against company job descriptions, and learn with a job-aware AI Mentor.
         </p>
         <div style={{ display: "flex", gap: 14, justifyContent: "center", flexWrap: "wrap" }}>
           <button
@@ -358,7 +358,7 @@ export default function Home() {
             { num: "01", title: "Academic Eligibility", desc: "Automatic filtering by CGPA, 10th/12th%, branch, and backlogs." },
             { num: "02", title: "JD-Evaluated ATS", desc: "Google-style ATS scoring directly against the company's official JD." },
             { num: "03", title: "Skill Gap Roadmap", desc: "Traceable missing skills and persistent topic completion tracking." },
-            { num: "04", title: "Gemini AI Mentor", desc: "Context-aware chatbot grounded in your resume, JD, and target role." },
+            { num: "04", title: "AI Preparation Mentor", desc: "Context-aware chatbot grounded in your resume, JD, and target role." },
           ].map((s) => (
             <div key={s.num} style={card({ padding: 24 })}>
               <div style={{ fontSize: 12, fontWeight: 700, color: "#008080", marginBottom: 8 }}>{s.num}</div>

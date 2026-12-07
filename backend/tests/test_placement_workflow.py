@@ -997,11 +997,11 @@ async def test_gemini_preparation_workspace_and_removed_endpoints(fake_db, monke
         ctx_reloaded = (await client.get(f"/api/preparation/{elig_job_id}/context", headers=_auth_header(student_user))).json()
         assert ctx_reloaded["progress"]["completed_count"] == 1
 
-        # 6. Missing Gemini key returns explicit 503 (never fake AI text)
-        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-        monkeypatch.delenv("GEMINI_API_URL", raising=False)
-        monkeypatch.setattr(gemini_client, "GEMINI_API_KEY", "")
-        monkeypatch.setattr(gemini_client, "GEMINI_API_URL", "")
+        # 6. Missing AI API key returns explicit 503 (never fake AI text)
+        for env_var in ("GEMINI_API_KEY", "GEMINI_API_URL", "GROQ_API_KEY", "OPENAI_API_KEY", "LLM_API_KEY", "LLM_API_URL", "LLM_PROVIDER"):
+            monkeypatch.delenv(env_var, raising=False)
+        for attr in ("GEMINI_API_KEY", "GEMINI_API_URL", "GROQ_API_KEY", "OPENAI_API_KEY", "LLM_API_KEY", "LLM_API_URL", "LLM_PROVIDER"):
+            monkeypatch.setattr(gemini_client, attr, "")
         monkeypatch.setattr(gemini_client, "_DISCOVERED_MODEL", None)
 
         no_key_res = await client.post(
@@ -1107,6 +1107,116 @@ def test_profile_parser_ignores_substrings_and_name_headers():
     assert len(projs) == 1
     assert projs[0]["title"] == "SmartPark - Parking Slot Booking System"
     assert "Vamsi" not in projs[0]["title"]
+
+
+def test_multi_provider_groq_and_openai_api_keys(monkeypatch):
+    from app.services import gemini_client
+
+    for env_var in (
+        "GEMINI_API_KEY",
+        "GEMINI_API_URL",
+        "GEMINI_MODEL",
+        "GROQ_API_KEY",
+        "GROQ_MODEL",
+        "OPENAI_API_KEY",
+        "OPENAI_MODEL",
+        "LLM_API_KEY",
+        "LLM_API_URL",
+        "LLM_MODEL",
+        "LLM_PROVIDER",
+    ):
+        monkeypatch.delenv(env_var, raising=False)
+
+    for attr in ("GEMINI_API_KEY", "GEMINI_API_URL", "GROQ_API_KEY", "OPENAI_API_KEY", "LLM_API_KEY", "LLM_API_URL", "LLM_MODEL", "LLM_PROVIDER"):
+        monkeypatch.setattr(gemini_client, attr, "")
+    monkeypatch.setattr(gemini_client, "_DISCOVERED_MODEL", None)
+
+    calls = []
+
+    class FakeResp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = str(payload)
+
+        def json(self):
+            return self._payload
+
+    # 1. Explicit GROQ_API_KEY ignores stale GEMINI_API_URL/GEMINI_MODEL and hits Groq OpenAI-compatible endpoint
+    def fake_post_groq(url, json=None, headers=None, timeout=None):
+        calls.append({"url": url, "json": json, "headers": headers})
+        return FakeResp(200, {"choices": [{"message": {"content": "Groq mentor reply for Docker."}}]})
+
+    monkeypatch.setenv("GEMINI_API_URL", "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test_key_123")
+    monkeypatch.setattr(httpx, "post", fake_post_groq)
+
+    reply = gemini_client.generate_chat_reply(
+        messages=[{"role": "user", "content": "Explain Docker multi-stage builds"}],
+        system_instruction="Target Role: Backend Engineer at Acme",
+    )
+    assert reply == "Groq mentor reply for Docker."
+    assert calls[-1]["url"] == "https://api.groq.com/openai/v1/chat/completions"
+    assert calls[-1]["headers"]["Authorization"] == "Bearer gsk_test_key_123"
+    assert not calls[-1]["json"]["model"].startswith("gemini-")
+    assert calls[-1]["json"]["messages"][0]["role"] == "system"
+    assert "Acme" in calls[-1]["json"]["messages"][0]["content"]
+
+    # 2. Pasting a Groq gsk_... key inside GEMINI_API_KEY auto-detects Groq + discovers active models if presets fail
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setattr(gemini_client, "_DISCOVERED_MODEL", None)
+    monkeypatch.setenv("GEMINI_API_KEY", "gsk_pasted_into_gemini_env")
+
+    def fake_get_groq_models(url, headers=None, timeout=None):
+        assert url == "https://api.groq.com/openai/v1/models"
+        assert headers["Authorization"] == "Bearer gsk_pasted_into_gemini_env"
+        return FakeResp(200, {"data": [{"id": "whisper-large-v3"}, {"id": "custom-llama-70b-groq"}]})
+
+    def fake_post_groq_fallback(url, json=None, headers=None, timeout=None):
+        if json["model"] != "custom-llama-70b-groq":
+            return FakeResp(400, {"error": {"message": "model_decommissioned"}})
+        calls.append({"url": url, "json": json, "headers": headers})
+        return FakeResp(200, {"choices": [{"message": {"content": "Discovered Groq model worked."}}]})
+
+    monkeypatch.setattr(httpx, "get", fake_get_groq_models)
+    monkeypatch.setattr(httpx, "post", fake_post_groq_fallback)
+
+    reply2 = gemini_client.generate_text("Practice SQL joins")
+    assert reply2 == "Discovered Groq model worked."
+    assert calls[-1]["url"] == "https://api.groq.com/openai/v1/chat/completions"
+    assert calls[-1]["json"]["model"] == "custom-llama-70b-groq"
+
+    # 3. Any OpenAI-style sk-... or custom LLM_API_URL works seamlessly
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_URL", raising=False)
+    monkeypatch.setattr(gemini_client, "_DISCOVERED_MODEL", None)
+    monkeypatch.setenv("LLM_API_KEY", "sk-openai-any-key")
+    monkeypatch.setattr(httpx, "post", fake_post_groq)
+
+    reply3 = gemini_client.generate_text("Practice REST APIs")
+    assert reply3 == "Groq mentor reply for Docker."
+    assert calls[-1]["url"] == "https://api.openai.com/v1/chat/completions"
+    assert calls[-1]["headers"]["Authorization"] == "Bearer sk-openai-any-key"
+
+    monkeypatch.setenv("LLM_API_URL", "https://custom.llm.local/v1")
+    monkeypatch.setenv("LLM_API_KEY", "custom-token")
+    monkeypatch.setattr(gemini_client, "_DISCOVERED_MODEL", None)
+    reply4 = gemini_client.generate_text("Explain indexing")
+    assert reply4 == "Groq mentor reply for Docker."
+    assert calls[-1]["url"] == "https://custom.llm.local/v1/chat/completions"
+    assert calls[-1]["headers"]["Authorization"] == "Bearer custom-token"
+
+    # 4. Invalid key returns explicit GeminiConfigError (503) and rate limit returns 429
+    monkeypatch.setattr(httpx, "post", lambda *a, **kw: FakeResp(401, {"error": {"message": "Invalid API Key"}}))
+    with pytest.raises(gemini_client.GeminiConfigError) as exc_info:
+        gemini_client.generate_text("Hi")
+    assert exc_info.value.status_code == 503
+
+    monkeypatch.setattr(httpx, "post", lambda *a, **kw: FakeResp(429, {"error": {"message": "Rate limit"}}))
+    with pytest.raises(gemini_client.GeminiRateLimitError) as rl_info:
+        gemini_client.generate_text("Hi")
+    assert rl_info.value.status_code == 429
+
 
 
 

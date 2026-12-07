@@ -19,7 +19,7 @@ const PLATFORM_CAPABILITIES = [
   },
   {
     num: "04",
-    title: "Gemini AI Preparation Mentor",
+    title: "AI Preparation Mentor",
     desc: "A dedicated AI Mentor per placement drive that knows your resume, the company JD, your missing skills, and your persistent roadmap progress.",
   },
 ];
