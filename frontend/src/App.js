@@ -15,13 +15,13 @@ import AdminDashboard from "./pages/AdminDashboard";
 
 const ProtectedRoute = ({ children, requireSetup = true }) => {
     const { user, loading } = useAuth();
-    const location = useLocation();
     
     if (loading) return null;
     if (!user) return <Navigate to="/login" replace />;
+    if (user.role === "admin") return <Navigate to="/admin" replace />;
     
     // If they need setup (students only) but haven't completed it, redirect to setup
-    if (requireSetup && user.role !== "admin" && user.profile_setup_completed === false) {
+    if (requireSetup && user.profile_setup_completed === false) {
         return <Navigate to="/profile/setup" replace />;
     }
     

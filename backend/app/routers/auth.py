@@ -140,6 +140,10 @@ async def refresh_token(request: Request, response: Response, refresh_token: str
     user = await db.database.users.find_one({"_id": ObjectId(session["user_id"])})
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
+
+    expected_user_id = request.headers.get("x-expected-user-id")
+    if expected_user_id and str(user["_id"]) != expected_user_id:
+        raise HTTPException(status_code=401, detail="Session belongs to a different account")
         
     # Generate new access token
     access_token = jwt_service.create_access_token({

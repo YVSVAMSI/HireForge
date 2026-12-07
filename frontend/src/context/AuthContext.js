@@ -14,7 +14,14 @@ export const AuthProvider = ({ children }) => {
         fetch(healthUrl).catch(() => {});
 
         const checkAuth = async () => {
-            const token = localStorage.getItem('access_token');
+            // Prefer per-tab sessionStorage so logging in as admin in one tab never hijacks a student tab
+            let token = sessionStorage.getItem('access_token');
+            if (!token) {
+                token = localStorage.getItem('access_token');
+                if (token) {
+                    sessionStorage.setItem('access_token', token);
+                }
+            }
             if (!token) {
                 setLoading(false);
                 return;
@@ -22,9 +29,14 @@ export const AuthProvider = ({ children }) => {
 
             try {
                 const res = await client.get('/auth/me');
+                sessionStorage.setItem('auth_user_id', res.data.id);
+                sessionStorage.setItem('auth_user_role', res.data.role || 'student');
                 setUser(res.data);
             } catch (err) {
                 console.error("Auth check failed:", err);
+                sessionStorage.removeItem('access_token');
+                sessionStorage.removeItem('auth_user_id');
+                sessionStorage.removeItem('auth_user_role');
                 localStorage.removeItem('access_token');
             } finally {
                 setLoading(false);
@@ -36,13 +48,18 @@ export const AuthProvider = ({ children }) => {
 
     const login = async (email, password) => {
         const res = await client.post('/auth/login', { email, password });
-        localStorage.setItem('access_token', res.data.access_token);
-        setUser(res.data.user);
+        const token = res.data.access_token;
+        const loggedUser = res.data.user;
+        sessionStorage.setItem('access_token', token);
+        sessionStorage.setItem('auth_user_id', loggedUser.id);
+        sessionStorage.setItem('auth_user_role', loggedUser.role || 'student');
+        localStorage.setItem('access_token', token);
+        setUser(loggedUser);
         return res.data;
     };
 
     const register = async (name, email, password) => {
-        const res = await client.post('/auth/register', { name, email, password });
+        await client.post('/auth/register', { name, email, password });
         // Automatically log them in after registration
         return await login(email, password);
     };
@@ -53,6 +70,9 @@ export const AuthProvider = ({ children }) => {
         } catch (err) {
             console.error(err);
         } finally {
+            sessionStorage.removeItem('access_token');
+            sessionStorage.removeItem('auth_user_id');
+            sessionStorage.removeItem('auth_user_role');
             localStorage.removeItem('access_token');
             localStorage.removeItem('cp_home_analysis');
             localStorage.removeItem('cp_mock_applications');

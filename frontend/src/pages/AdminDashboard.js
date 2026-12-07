@@ -2,8 +2,20 @@ import React, { useState, useEffect } from "react";
 import client from "../api/client";
 import { useAuth } from "../context/AuthContext";
 
+const SUGGESTED_ROUNDS = [
+  "Aptitude Test",
+  "Online Assessment",
+  "Coding Round",
+  "Group Discussion",
+  "Technical Round 1",
+  "Technical Round 2",
+  "System Design",
+  "Managerial Round",
+  "HR Interview",
+];
+
 export default function AdminDashboard() {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const [drives, setDrives] = useState([]);
   const [loadingDrives, setLoadingDrives] = useState(true);
   const [selectedDrive, setSelectedDrive] = useState(null);
@@ -18,12 +30,17 @@ export default function AdminDashboard() {
   const [deadline, setDeadline] = useState("");
   const [description, setDescription] = useState("");
   const [requiredSkills, setRequiredSkills] = useState("");
+  const [preferredSkills, setPreferredSkills] = useState("");
   const [minCgpa, setMinCgpa] = useState("");
   const [minTenth, setMinTenth] = useState("");
   const [minTwelfth, setMinTwelfth] = useState("");
   const [allowedBranches, setAllowedBranches] = useState("");
   const [maxBacklogs, setMaxBacklogs] = useState("0");
   const [jdFile, setJdFile] = useState(null);
+
+  // Custom Selection Process Builder (no pre-filled static default)
+  const [customRounds, setCustomRounds] = useState([]);
+  const [newRoundInput, setNewRoundInput] = useState("");
 
   const [publishing, setPublishing] = useState(false);
   const [publishResult, setPublishResult] = useState(null);
@@ -61,10 +78,42 @@ export default function AdminDashboard() {
     }
   };
 
+  const addCustomRound = (name) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    if (customRounds.some((r) => r.toLowerCase() === trimmed.toLowerCase())) return;
+    setCustomRounds((prev) => [...prev, trimmed]);
+    setNewRoundInput("");
+  };
+
+  const removeCustomRound = (idx) => {
+    setCustomRounds((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const moveRound = (idx, delta) => {
+    const target = idx + delta;
+    if (target < 0 || target >= customRounds.length) return;
+    const copy = [...customRounds];
+    const [item] = copy.splice(idx, 1);
+    copy.splice(target, 0, item);
+    setCustomRounds(copy);
+  };
+
   const handleCreateDrive = async (e) => {
     e.preventDefault();
     setError("");
     setPublishResult(null);
+
+    if (customRounds.length === 0) {
+      setError("Please add at least one selection round for this company's hiring process.");
+      return;
+    }
+    if (!description.trim() && !jdFile) {
+      setError("Please provide a Job Description or upload a JD PDF/DOCX file so students receive the JD and ATS can evaluate against it.");
+      return;
+    }
+
+    const fullRounds = ["Applied", ...customRounds, "Offer"];
     setPublishing(true);
 
     try {
@@ -78,7 +127,10 @@ export default function AdminDashboard() {
         formData.append("salary_range", salaryRange);
         formData.append("deadline", deadline);
         formData.append("description", description);
+        formData.append("jd_text", description);
         formData.append("required_skills", requiredSkills);
+        formData.append("preferred_skills", preferredSkills);
+        formData.append("rounds", JSON.stringify(fullRounds));
         if (minCgpa !== "") formData.append("min_cgpa", minCgpa);
         if (minTenth !== "") formData.append("min_tenth_pct", minTenth);
         if (minTwelfth !== "") formData.append("min_twelfth_pct", minTwelfth);
@@ -87,6 +139,10 @@ export default function AdminDashboard() {
         res = await client.post("/admin/jobs", formData);
       } else {
         const skillsList = requiredSkills
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const prefList = preferredSkills
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean);
@@ -102,7 +158,10 @@ export default function AdminDashboard() {
           salary_range: salaryRange,
           deadline: deadline || null,
           description,
+          jd_text: description,
           required_skills: skillsList,
+          preferred_skills: prefList,
+          rounds: fullRounds,
           eligibility_criteria: {
             min_cgpa: minCgpa !== "" ? parseFloat(minCgpa) : null,
             min_tenth_pct: minTenth !== "" ? parseFloat(minTenth) : null,
@@ -118,7 +177,7 @@ export default function AdminDashboard() {
         company: res.data.company,
         title: res.data.title,
         notified_count: res.data.notified_count ?? 0,
-        eligible_student_count: res.data.eligible_student_count ?? 0,
+        jd_filename: res.data.jd_filename,
       });
 
       // Reset form
@@ -129,12 +188,15 @@ export default function AdminDashboard() {
       setDeadline("");
       setDescription("");
       setRequiredSkills("");
+      setPreferredSkills("");
       setMinCgpa("");
       setMinTenth("");
       setMinTwelfth("");
       setAllowedBranches("");
       setMaxBacklogs("0");
       setJdFile(null);
+      setCustomRounds([]);
+      setNewRoundInput("");
 
       await fetchDrives();
     } catch (err) {
@@ -194,7 +256,7 @@ export default function AdminDashboard() {
               Signed in as {user?.name || "Administrator"} ({user?.email})
             </p>
           </div>
-          <div className="flex gap-4 text-sm">
+          <div className="flex flex-wrap items-center gap-4 text-sm">
             <div className="bg-white border border-[#EAEAEA] rounded-xl px-4 py-3">
               <div className="text-xs text-neutral-500 uppercase font-bold">Total Drives</div>
               <div className="text-2xl font-bold text-[#111111]">{drives.length}</div>
@@ -205,6 +267,13 @@ export default function AdminDashboard() {
                 {drives.reduce((acc, d) => acc + (d.applicant_count || 0), 0)}
               </div>
             </div>
+            <button
+              type="button"
+              onClick={logout}
+              className="px-4 py-2.5 rounded-xl border border-rose-200 bg-white text-rose-600 font-semibold hover:bg-rose-50 transition-colors"
+            >
+              Sign out
+            </button>
           </div>
         </div>
 
@@ -212,7 +281,7 @@ export default function AdminDashboard() {
         <div className="bg-white border border-[#EAEAEA] rounded-2xl p-8 shadow-sm">
           <h2 className="text-xl font-bold text-[#111111] mb-1">Create Placement Drive</h2>
           <p className="text-sm text-neutral-500 mb-6">
-            Eligible students are automatically evaluated and notified immediately upon publishing.
+            Define the company's custom selection rounds, upload/paste the official JD (sent to students and used for Google-style ATS scoring), and set academic eligibility cutoffs.
           </p>
 
           {error && (
@@ -229,7 +298,7 @@ export default function AdminDashboard() {
                   Notified {publishResult.notified_count} eligible student
                   {publishResult.notified_count === 1 ? "" : "s"}
                 </span>
-                .
+                {publishResult.jd_filename ? ` (JD "${publishResult.jd_filename}" sent to students)` : ""}.
               </div>
               <button
                 onClick={() => setPublishResult(null)}
@@ -251,7 +320,7 @@ export default function AdminDashboard() {
                   required
                   value={company}
                   onChange={(e) => setCompany(e.target.value)}
-                  placeholder="e.g. Acme Robotics"
+                  placeholder="e.g. Google India"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#EAEAEA] focus:outline-none focus:border-black text-sm"
                 />
               </div>
@@ -264,7 +333,7 @@ export default function AdminDashboard() {
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Software Development Engineer"
+                  placeholder="e.g. Software Engineer, University Grad"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#EAEAEA] focus:outline-none focus:border-black text-sm"
                 />
               </div>
@@ -276,7 +345,7 @@ export default function AdminDashboard() {
                   type="text"
                   value={location}
                   onChange={(e) => setLocation(e.target.value)}
-                  placeholder="e.g. Bengaluru / Hybrid"
+                  placeholder="e.g. Bengaluru / Hyderabad"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#EAEAEA] focus:outline-none focus:border-black text-sm"
                 />
               </div>
@@ -288,7 +357,7 @@ export default function AdminDashboard() {
                   type="text"
                   value={salaryRange}
                   onChange={(e) => setSalaryRange(e.target.value)}
-                  placeholder="e.g. 18 LPA"
+                  placeholder="e.g. 24 LPA"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#EAEAEA] focus:outline-none focus:border-black text-sm"
                 />
               </div>
@@ -311,25 +380,179 @@ export default function AdminDashboard() {
                   type="text"
                   value={requiredSkills}
                   onChange={(e) => setRequiredSkills(e.target.value)}
-                  placeholder="Python, React, SQL, Docker"
+                  placeholder="Python, Go, Distributed Systems, SQL"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#EAEAEA] focus:outline-none focus:border-black text-sm"
+                />
+              </div>
+              <div className="md:col-span-3">
+                <label className="block text-xs font-bold uppercase text-neutral-600 mb-1.5">
+                  Preferred / Bonus Skills (comma-separated)
+                </label>
+                <input
+                  type="text"
+                  value={preferredSkills}
+                  onChange={(e) => setPreferredSkills(e.target.value)}
+                  placeholder="Kubernetes, gRPC, Terraform"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#EAEAEA] focus:outline-none focus:border-black text-sm"
                 />
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold uppercase text-neutral-600 mb-1.5">
-                Job Description
-              </label>
+            {/* Official JD Section */}
+            <div className="bg-[#FAFAFA] border border-[#EAEAEA] rounded-xl p-5 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-700">
+                    Official Company Job Description (JD) *
+                  </h3>
+                  <p className="text-xs text-neutral-500">
+                    Sent directly to eligible students and used to evaluate Google-style ATS relevance.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="cursor-pointer inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[#EAEAEA] bg-white hover:bg-neutral-50 text-xs font-bold transition-colors">
+                    <span>{jdFile ? `Attached: ${jdFile.name}` : "Upload JD PDF / DOCX"}</span>
+                    <input
+                      type="file"
+                      accept=".pdf,.doc,.docx"
+                      className="hidden"
+                      onChange={(e) => setJdFile(e.target.files?.[0] || null)}
+                    />
+                  </label>
+                  {jdFile && (
+                    <button
+                      type="button"
+                      onClick={() => setJdFile(null)}
+                      className="text-xs text-rose-600 font-bold hover:underline"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
               <textarea
-                rows={3}
+                rows={4}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Role responsibilities, tech stack, and selection notes (optional if uploading JD file)..."
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#EAEAEA] focus:outline-none focus:border-black text-sm"
+                placeholder="Paste the company's full Job Description, responsibilities, and qualifications here (or attach a JD PDF/DOCX above)..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#EAEAEA] bg-white focus:outline-none focus:border-black text-sm"
               />
             </div>
 
+            {/* Custom Selection Process Builder */}
+            <div className="bg-[#FAFAFA] border border-[#EAEAEA] rounded-xl p-5 space-y-4">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-700">
+                  Selection Process (Company-Specific Hiring Rounds) *
+                </h3>
+                <p className="text-xs text-neutral-500 mt-0.5">
+                  Add the exact rounds for this drive in order (no static default is forced). "Applied" starts the pipeline and "Offer" concludes it.
+                </p>
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newRoundInput}
+                  onChange={(e) => setNewRoundInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      addCustomRound(newRoundInput);
+                    }
+                  }}
+                  placeholder="Enter round name (e.g. DSA Coding Screen, System Design, Hiring Manager)"
+                  className="flex-1 px-3.5 py-2 rounded-lg border border-[#EAEAEA] bg-white text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => addCustomRound(newRoundInput)}
+                  className="px-4 py-2 rounded-lg bg-[#111111] text-white text-xs font-bold hover:bg-neutral-800"
+                >
+                  + Add Round
+                </button>
+              </div>
+
+              {/* Quick-add suggestions */}
+              <div className="flex flex-wrap gap-1.5">
+                {SUGGESTED_ROUNDS.map((r) => {
+                  const already = customRounds.some((cr) => cr.toLowerCase() === r.toLowerCase());
+                  return (
+                    <button
+                      key={r}
+                      type="button"
+                      disabled={already}
+                      onClick={() => addCustomRound(r)}
+                      className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${
+                        already
+                          ? "bg-neutral-100 text-neutral-400 border-neutral-200 cursor-not-allowed"
+                          : "bg-white text-neutral-700 border-neutral-300 hover:border-black"
+                      }`}
+                    >
+                      + {r}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Configured Pipeline */}
+              <div className="bg-white border border-[#EAEAEA] rounded-xl p-4">
+                <div className="text-[11px] font-bold uppercase text-neutral-500 mb-2">
+                  Configured Pipeline Preview
+                </div>
+                {customRounds.length === 0 ? (
+                  <div className="text-xs text-amber-700 font-medium">
+                    No selection rounds added yet. Add at least 1 round above before publishing.
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      1. Applied
+                    </span>
+                    <span className="text-neutral-400 text-xs">→</span>
+                    {customRounds.map((round, idx) => (
+                      <React.Fragment key={`${round}-${idx}`}>
+                        <div className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-lg bg-blue-50 text-blue-900 border border-blue-200">
+                          <span>{idx + 2}. {round}</span>
+                          <button
+                            type="button"
+                            onClick={() => moveRound(idx, -1)}
+                            disabled={idx === 0}
+                            className="text-blue-600 hover:text-black disabled:opacity-30"
+                            title="Move earlier"
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => moveRound(idx, 1)}
+                            disabled={idx === customRounds.length - 1}
+                            className="text-blue-600 hover:text-black disabled:opacity-30"
+                            title="Move later"
+                          >
+                            ↓
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeCustomRound(idx)}
+                            className="text-rose-600 hover:text-rose-800 ml-0.5 font-bold"
+                            title="Remove round"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                        <span className="text-neutral-400 text-xs">→</span>
+                      </React.Fragment>
+                    ))}
+                    <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-neutral-100 text-neutral-700 border border-neutral-200">
+                      {customRounds.length + 2}. Offer
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Academic Eligibility Criteria */}
             <div className="bg-[#FAFAFA] border border-[#EAEAEA] rounded-xl p-5">
               <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-600 mb-4">
                 Academic Eligibility Criteria (Leave blank if no cutoff)
@@ -408,28 +631,7 @@ export default function AdminDashboard() {
               </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pt-2">
-              <div className="flex items-center gap-3">
-                <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#EAEAEA] bg-[#FAFAFA] hover:bg-neutral-100 text-sm font-medium transition-colors">
-                  <span>{jdFile ? `JD Attached: ${jdFile.name}` : "Attach JD PDF / DOCX (Optional)"}</span>
-                  <input
-                    type="file"
-                    accept=".pdf,.doc,.docx"
-                    className="hidden"
-                    onChange={(e) => setJdFile(e.target.files?.[0] || null)}
-                  />
-                </label>
-                {jdFile && (
-                  <button
-                    type="button"
-                    onClick={() => setJdFile(null)}
-                    className="text-xs text-rose-600 font-medium hover:underline"
-                  >
-                    Remove
-                  </button>
-                )}
-              </div>
-
+            <div className="flex justify-end pt-2">
               <button
                 type="submit"
                 disabled={publishing}
@@ -480,6 +682,11 @@ export default function AdminDashboard() {
                       </div>
 
                       <div className="flex flex-wrap gap-1.5 mt-3">
+                        {drive.jd_filename && (
+                          <span className="text-[11px] bg-blue-50 text-blue-700 px-2 py-0.5 rounded font-medium">
+                            JD: {drive.jd_filename}
+                          </span>
+                        )}
                         {crit.min_cgpa != null && (
                           <span className="text-[11px] bg-neutral-100 text-neutral-700 px-2 py-0.5 rounded">
                             CGPA ≥ {crit.min_cgpa}
@@ -501,6 +708,12 @@ export default function AdminDashboard() {
                           </span>
                         )}
                       </div>
+
+                      {drive.rounds?.length > 0 && (
+                        <div className="mt-2.5 text-[11px] text-neutral-500">
+                          Rounds: {drive.rounds.join(" → ")}
+                        </div>
+                      )}
 
                       <div className="mt-4 pt-3 border-t border-neutral-100 flex justify-between items-center text-xs text-neutral-500">
                         <span>{drive.deadline ? `Deadline: ${drive.deadline}` : drive.location || "Campus Drive"}</span>
@@ -528,7 +741,7 @@ export default function AdminDashboard() {
                     Select a drive to manage applicants
                   </div>
                   <p className="text-sm max-w-sm">
-                    Review student academic profiles, tailored ATS & semantic match scores, and advance candidates across rounds.
+                    Review student academic profiles, tailored Google-style ATS & semantic match scores, and advance candidates across your custom rounds.
                   </p>
                 </div>
               ) : (
@@ -596,7 +809,7 @@ export default function AdminDashboard() {
                                 Resume: <strong className="capitalize">{app.resume_mode}</strong>
                               </span>
                               <span>
-                                ATS Score: <strong>{Math.round(app.ats_score || 0)}/100</strong>
+                                JD ATS Score: <strong>{Math.round(app.ats_score || 0)}/100</strong>
                               </span>
                               <span>
                                 Role Match: <strong>{Math.round(app.match_score || 0)}%</strong>

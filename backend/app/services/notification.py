@@ -299,6 +299,7 @@ async def dispatch_job_notifications(db, job_doc: Dict) -> int:
     Iterate over student_profiles and insert a 'new_eligible_drive' notification
     ONLY for students who satisfy the job's eligibility_criteria.
     """
+    from bson import ObjectId
     from app.services.eligibility import evaluate_student_eligibility
 
     database = _resolve_db(db)
@@ -306,17 +307,29 @@ async def dispatch_job_notifications(db, job_doc: Dict) -> int:
     company = job_doc.get("company", "Company")
     title = job_doc.get("title", "Role")
     deadline = job_doc.get("deadline")
+    jd_filename = job_doc.get("jd_filename")
+    jd_text = (job_doc.get("jd_text") or job_doc.get("description") or "").strip()
 
     notified_count = 0
     async for student_profile in database.student_profiles.find():
         user_id = student_profile.get("user_id")
         if not user_id:
             continue
+        try:
+            user_doc = await database.users.find_one({"_id": ObjectId(user_id)})
+            if user_doc and user_doc.get("role") == "admin":
+                continue
+        except Exception:
+            pass
         elig = evaluate_student_eligibility(student_profile, job_doc)
         if elig["eligible"]:
             msg = f"You are eligible for {title} at {company}."
             if deadline:
                 msg += f" Apply before {deadline}."
+            if jd_filename:
+                msg += f" Official JD ({jd_filename}) is attached."
+            elif jd_text:
+                msg += " Official Job Description is available in Opportunities."
             await create_notification(
                 database,
                 user_id=user_id,
@@ -327,6 +340,8 @@ async def dispatch_job_notifications(db, job_doc: Dict) -> int:
                     "job_id": job_id,
                     "company": company,
                     "title": title,
+                    "jd_filename": jd_filename,
+                    "has_jd": bool(jd_filename or jd_text),
                 },
             )
             notified_count += 1

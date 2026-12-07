@@ -13,6 +13,7 @@ export default function OpportunitiesView({
   const [resumeMode, setResumeMode] = useState("general");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [downloadingJd, setDownloadingJd] = useState(false);
   const [applyError, setApplyError] = useState("");
   const [filterMode, setFilterMode] = useState("all"); // "all" | "eligible"
 
@@ -24,6 +25,35 @@ export default function OpportunitiesView({
     ? selectedJob.eligibility?.eligible !== false
     : true;
 
+  const handleDownloadJd = async () => {
+    if (!selectedJob) return;
+    setDownloadingJd(true);
+    try {
+      const res = await client.get(`/jobs/${selectedJob.id}/jd`, {
+        responseType: "blob",
+      });
+      const contentDisposition = res.headers["content-disposition"] || "";
+      const match = contentDisposition.match(/filename="?([^"]+)"?/i);
+      const filename =
+        (match && match[1]) ||
+        selectedJob.jd_filename ||
+        `${selectedJob.company}_${selectedJob.title}_JD.txt`;
+
+      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", filename);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      setApplyError("Could not download the official JD file.");
+    } finally {
+      setDownloadingJd(false);
+    }
+  };
+
   const handleRunMatch = async (resumeDataToUse = null) => {
     if (!selectedJob) return;
     setApplyError("");
@@ -33,6 +63,7 @@ export default function OpportunitiesView({
         const res = await client.post(`/jobs/${selectedJob.id}/match`);
         setMatchResult({
           ats_score: res.data.ats_score_for_role ?? 0,
+          ats_details: res.data.ats_details || null,
           match_score: res.data.match_score ?? 0,
           matched_skills: res.data.matched_skills || [],
           missing_skills: res.data.missing_skills || [],
@@ -50,6 +81,7 @@ export default function OpportunitiesView({
         );
         setMatchResult({
           ats_score: atsScore,
+          ats_details: resumeDataToUse.ats || null,
           match_score:
             jobMatch.match_score !== undefined
               ? jobMatch.match_score
@@ -115,18 +147,10 @@ export default function OpportunitiesView({
 
   if (selectedJob) {
     const eligReasons = selectedJob.eligibility?.reasons || [];
-    const roundsList =
-      selectedJob.rounds && selectedJob.rounds.length > 0
-        ? selectedJob.rounds
-        : [
-            "Applied",
-            "Online Assessment",
-            "Technical Round 1",
-            "Technical Round 2",
-            "HR",
-            "Offer",
-          ];
+    const roundsList = selectedJob.rounds || [];
     const crit = selectedJob.eligibility_criteria || {};
+    const officialJd = selectedJob.jd_text || selectedJob.description || "";
+    const atsDetails = matchResult?.ats_details;
 
     return (
       <div className="flex flex-col gap-5 w-full mt-4">
@@ -185,12 +209,28 @@ export default function OpportunitiesView({
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-12">
             <div className="lg:col-span-2 flex flex-col gap-5">
               <div>
-                <h3 className="text-sm font-bold tracking-widest text-neutral-400 uppercase mb-4">
-                  Job Description
-                </h3>
-                <p className="text-lg text-neutral-700 leading-relaxed whitespace-pre-wrap">
-                  {selectedJob.description}
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                  <h3 className="text-sm font-bold tracking-widest text-neutral-400 uppercase">
+                    Official Job Description (JD)
+                  </h3>
+                  {(selectedJob.has_jd_file || officialJd) && (
+                    <button
+                      type="button"
+                      onClick={handleDownloadJd}
+                      disabled={downloadingJd}
+                      className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg border border-neutral-300 bg-neutral-50 hover:bg-neutral-100 text-xs font-bold text-neutral-800 transition-colors"
+                    >
+                      {downloadingJd
+                        ? "Downloading..."
+                        : selectedJob.jd_filename
+                        ? `↓ Download JD (${selectedJob.jd_filename})`
+                        : "↓ Download Official JD"}
+                    </button>
+                  )}
+                </div>
+                <div className="bg-neutral-50/70 border border-neutral-200 rounded-xl p-5 text-base text-neutral-700 leading-relaxed whitespace-pre-wrap">
+                  {officialJd || "No detailed job description provided."}
+                </div>
               </div>
 
               <div>
@@ -208,6 +248,24 @@ export default function OpportunitiesView({
                   ))}
                 </div>
               </div>
+
+              {selectedJob.preferred_skills?.length > 0 && (
+                <div>
+                  <h3 className="text-sm font-bold tracking-widest text-neutral-400 uppercase mb-3">
+                    Preferred / Bonus Skills
+                  </h3>
+                  <div className="flex flex-wrap gap-2">
+                    {selectedJob.preferred_skills.map((s) => (
+                      <span
+                        key={s}
+                        className="px-3 py-1.5 text-xs font-medium text-neutral-600 bg-neutral-50 border border-neutral-200 rounded-md"
+                      >
+                        {s}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {Object.keys(crit).length > 0 && (
                 <div>
@@ -250,19 +308,25 @@ export default function OpportunitiesView({
                 <h3 className="text-sm font-bold tracking-widest text-neutral-400 uppercase mb-4">
                   Selection Process
                 </h3>
-                <ul className="flex flex-col gap-4">
-                  {roundsList.map((r, i) => (
-                    <li
-                      key={i}
-                      className="flex items-center gap-4 text-base text-neutral-700"
-                    >
-                      <span className="w-8 h-8 rounded-full bg-white border border-neutral-300 flex items-center justify-center text-sm font-medium text-neutral-500">
-                        {i + 1}
-                      </span>
-                      {r}
-                    </li>
-                  ))}
-                </ul>
+                {roundsList.length > 0 ? (
+                  <ul className="flex flex-col gap-4">
+                    {roundsList.map((r, i) => (
+                      <li
+                        key={i}
+                        className="flex items-center gap-4 text-base text-neutral-700"
+                      >
+                        <span className="w-8 h-8 rounded-full bg-white border border-neutral-300 flex items-center justify-center text-sm font-medium text-neutral-500">
+                          {i + 1}
+                        </span>
+                        {r}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-sm text-neutral-500">
+                    Selection rounds will be shared by the placement cell.
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -286,7 +350,7 @@ export default function OpportunitiesView({
             ) : !matchResult ? (
               <div className="flex flex-col gap-5">
                 <p className="text-base text-neutral-600">
-                  Select the resume you want to use for this application.
+                  Select a resume to evaluate your Google-style ATS score against {selectedJob.company}'s official JD.
                 </p>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -311,7 +375,7 @@ export default function OpportunitiesView({
                         General Resume
                       </div>
                       <div className="text-sm text-neutral-500 mt-1">
-                        Use your primary profile resume
+                        Evaluate your primary profile resume against this JD
                       </div>
                     </div>
                   </label>
@@ -338,7 +402,7 @@ export default function OpportunitiesView({
                           Specific Resume
                         </div>
                         <div className="text-sm text-neutral-500 mt-1">
-                          Upload a tailored resume for ATS + semantic role check
+                          Upload a tailored resume for JD-evaluated ATS + semantic role check
                         </div>
                       </div>
                     </label>
@@ -360,7 +424,7 @@ export default function OpportunitiesView({
                     disabled={isAnalyzing}
                     className="px-8 py-4 bg-neutral-900 text-white rounded-lg font-medium hover:bg-neutral-800 transition-colors w-max text-lg disabled:opacity-50"
                   >
-                    {isAnalyzing ? "Analyzing Fit..." : "Check Resume Fit →"}
+                    {isAnalyzing ? "Evaluating against JD..." : "Check JD ATS & Fit →"}
                   </button>
                 )}
               </div>
@@ -368,16 +432,16 @@ export default function OpportunitiesView({
               <div className="flex flex-col gap-5">
                 <div className="flex flex-col md:flex-row gap-5 items-start">
                   <div className="grid grid-cols-2 gap-3 shrink-0 w-full md:w-auto">
-                    <div className="p-5 bg-neutral-50 border border-neutral-200 rounded-lg text-center min-w-[155px]">
+                    <div className="p-5 bg-neutral-50 border border-neutral-200 rounded-lg text-center min-w-[165px]">
                       <div className="text-xs font-bold tracking-widest text-neutral-500 uppercase mb-2">
-                        {resumeMode === "specific" ? "Tailored ATS Score" : "ATS Score"}
+                        JD-Evaluated ATS
                       </div>
                       <div className="text-4xl font-light text-neutral-900">
                         {Math.round(matchResult.ats_score ?? 0)}
                         <span className="text-lg text-neutral-400">/100</span>
                       </div>
                     </div>
-                    <div className="p-5 bg-neutral-50 border border-neutral-200 rounded-lg text-center min-w-[155px]">
+                    <div className="p-5 bg-neutral-50 border border-neutral-200 rounded-lg text-center min-w-[165px]">
                       <div className="text-xs font-bold tracking-widest text-neutral-500 uppercase mb-2">
                         Semantic Role Match
                       </div>
@@ -426,6 +490,64 @@ export default function OpportunitiesView({
                     </div>
                   </div>
                 </div>
+
+                {/* Google-style ATS Breakdown */}
+                {atsDetails?.breakdown && (
+                  <div className="bg-neutral-50 border border-neutral-200 rounded-xl p-4 space-y-3">
+                    <div className="text-xs font-bold uppercase tracking-wider text-neutral-600">
+                      Google-Style JD ATS Breakdown
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                      {atsDetails.breakdown.required_skills_score !== undefined && (
+                        <div className="bg-white p-2.5 rounded-lg border border-neutral-200">
+                          <div className="text-neutral-500">Skills Match</div>
+                          <div className="font-bold text-neutral-900 mt-0.5">
+                            {atsDetails.breakdown.required_skills_score}/35
+                          </div>
+                        </div>
+                      )}
+                      {atsDetails.breakdown.jd_relevance_score !== undefined && (
+                        <div className="bg-white p-2.5 rounded-lg border border-neutral-200">
+                          <div className="text-neutral-500">JD Relevance</div>
+                          <div className="font-bold text-neutral-900 mt-0.5">
+                            {atsDetails.breakdown.jd_relevance_score}/25
+                          </div>
+                        </div>
+                      )}
+                      {atsDetails.breakdown.xyz_impact_score !== undefined && (
+                        <div className="bg-white p-2.5 rounded-lg border border-neutral-200">
+                          <div className="text-neutral-500">XYZ Impact</div>
+                          <div className="font-bold text-neutral-900 mt-0.5">
+                            {atsDetails.breakdown.xyz_impact_score}/20
+                          </div>
+                        </div>
+                      )}
+                      {atsDetails.breakdown.structure_score !== undefined && (
+                        <div className="bg-white p-2.5 rounded-lg border border-neutral-200">
+                          <div className="text-neutral-500">ATS Structure</div>
+                          <div className="font-bold text-neutral-900 mt-0.5">
+                            {atsDetails.breakdown.structure_score}/10
+                          </div>
+                        </div>
+                      )}
+                      {atsDetails.breakdown.readability_score !== undefined && (
+                        <div className="bg-white p-2.5 rounded-lg border border-neutral-200">
+                          <div className="text-neutral-500">Readability</div>
+                          <div className="font-bold text-neutral-900 mt-0.5">
+                            {atsDetails.breakdown.readability_score}/10
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                    {atsDetails.suggestions?.length > 0 && (
+                      <ul className="text-xs text-neutral-600 list-disc pl-5 space-y-1">
+                        {atsDetails.suggestions.map((tip, i) => (
+                          <li key={i}>{tip}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
 
                 <div className="flex flex-col sm:flex-row gap-3">
                   <button
@@ -532,6 +654,11 @@ export default function OpportunitiesView({
                       Applied
                     </span>
                   )}
+                  {job.jd_filename && (
+                    <span className="text-[10px] font-bold text-neutral-600 bg-neutral-100 px-2 py-1 rounded border border-neutral-200">
+                      JD Attached
+                    </span>
+                  )}
                 </div>
                 <span className="text-xs font-semibold text-neutral-400">
                   {job.deadline || "Open"}
@@ -555,7 +682,7 @@ export default function OpportunitiesView({
 
               <div className="mt-6 pt-4 border-t border-neutral-100 flex items-center justify-between">
                 <span className="text-xs font-bold text-neutral-400 uppercase tracking-wider">
-                  View Details
+                  View JD & Details
                 </span>
                 <span className="w-8 h-8 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center group-hover:bg-blue-600 group-hover:text-white transition-colors">
                   →

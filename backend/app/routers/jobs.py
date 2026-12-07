@@ -1,4 +1,7 @@
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Response
+from fastapi.responses import FileResponse
+from bson import ObjectId
+import os
 from app.models.schemas import JobProfile, Company, DEFAULT_PLACEMENT_ROUNDS
 from app.services.database import get_database
 from app.services.eligibility import evaluate_student_eligibility
@@ -71,6 +74,9 @@ async def get_job_feed(current_user: dict = Depends(get_current_user)):
             "salary_range": job.get("salary_range", ""),
             "location": job.get("location", ""),
             "description": job.get("description", ""),
+            "jd_text": job.get("jd_text") or job.get("description", ""),
+            "jd_filename": job.get("jd_filename"),
+            "has_jd_file": bool(job.get("jd_filepath") or job.get("jd_text") or job.get("description")),
             "deadline": job.get("deadline"),
             "rounds": job.get("rounds") or DEFAULT_PLACEMENT_ROUNDS,
             "eligibility_criteria": job.get("eligibility_criteria") or {},
@@ -79,6 +85,40 @@ async def get_job_feed(current_user: dict = Depends(get_current_user)):
             "already_applied": job_id in applied_job_ids,
         })
     return feed
+
+
+@router.get("/{job_id}/jd")
+async def download_job_description(
+    job_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Allow authenticated students/admins to view or download the official JD sent by the admin."""
+    db = await get_database()
+    try:
+        oid = ObjectId(job_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    job = await db.database.job_profiles.find_one({"_id": oid})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    jd_filepath = job.get("jd_filepath")
+    if jd_filepath and os.path.exists(jd_filepath):
+        filename = job.get("jd_filename") or f"{job.get('company', 'Company')}_JD.pdf"
+        return FileResponse(jd_filepath, filename=filename)
+
+    jd_text = (job.get("jd_text") or job.get("description") or "").strip()
+    if jd_text:
+        safe_company = (job.get("company") or "Company").replace(" ", "_")
+        safe_title = (job.get("title") or "Role").replace(" ", "_")
+        return Response(
+            content=jd_text,
+            media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{safe_company}_{safe_title}_JD.txt"'},
+        )
+
+    raise HTTPException(status_code=404, detail="No official job description attached for this drive.")
 
 @router.delete("/students/me")
 async def delete_my_resume_data(current_user: dict = Depends(get_current_user)):

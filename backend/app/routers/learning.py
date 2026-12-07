@@ -5,6 +5,7 @@ from app.services.database import get_database
 from app.services.recommender import get_recommender
 from app.services.extractor import extract_text_from_file
 from app.services.semantic_matcher import extract_job_requirements, match_skills_semantic
+from app.services.ats import compute_ats_score
 from app.services.resume_optimizer import optimize_resume_sections
 from app.utils.storage import save_uploaded_file
 from app.config import UPLOAD_DIR
@@ -136,6 +137,14 @@ async def semantic_job_match(
     student_skills = [s["skill"] for s in resume.get("canonical", [])]
     required = job.get("required_skills", [])
     match_result = match_skills_semantic(student_skills, required)
+    jd_text = (job.get("jd_text") or job.get("description") or "").strip()
+    ats_for_role = compute_ats_score(
+        resume.get("raw_text", ""),
+        resume.get("canonical", []),
+        jd_text=jd_text,
+        required_skills=required,
+        preferred_skills=job.get("preferred_skills", []),
+    )
 
     recommender = get_recommender()
     resources = recommender.recommend_resources_for_skills(match_result["missing_skills"], student_skills)
@@ -145,7 +154,8 @@ async def semantic_job_match(
         "job_id": job_id,
         "job_title": job.get("title"),
         "company": job.get("company"),
-        "ats_score_for_role": resume.get("ats", {}).get("score", 0),
+        "ats_score_for_role": ats_for_role.get("score", resume.get("ats", {}).get("score", 0)),
+        "ats_details": ats_for_role,
         "recommended_resources": resources[:5],
         "suggested_projects": [f"Build a project using {s}" for s in match_result["missing_skills"][:3]],
     }

@@ -45,7 +45,6 @@ async def analyze_resume(
     text = extract_text_from_file(filepath)
     extracted = extract_skills_from_text(text)
     canonical = map_skills_bulk([e["text"] for e in extracted])
-    ats = compute_ats_score(text, canonical)
     structured = build_structured_profile(text, extracted, canonical)
 
     if career_goal:
@@ -54,6 +53,35 @@ async def analyze_resume(
     student_skills = [c["skill"] for c in canonical]
     target_skills = ["Python", "JavaScript", "SQL", "AWS", "React", "Docker"]
     recommendations = recommend_resources_for_student(student_skills, target_skills)
+
+    job_doc = None
+    job_match = None
+    if job_id:
+        db = await get_database()
+        try:
+            job_oid = ObjectId(job_id)
+        except Exception:
+            raise HTTPException(status_code=404, detail="Job not found")
+        job_doc = await db.database.job_profiles.find_one({"_id": job_oid})
+        if not job_doc:
+            raise HTTPException(status_code=404, detail="Job not found")
+
+        ats = compute_ats_score(
+            text,
+            canonical,
+            jd_text=(job_doc.get("jd_text") or job_doc.get("description") or ""),
+            required_skills=job_doc.get("required_skills", []),
+            preferred_skills=job_doc.get("preferred_skills", []),
+        )
+        semantic_result = match_skills_semantic(student_skills, job_doc.get("required_skills", []))
+        job_match = {
+            **semantic_result,
+            "job_id": job_id,
+            "job_title": job_doc.get("title"),
+            "company": job_doc.get("company"),
+        }
+    else:
+        ats = compute_ats_score(text, canonical)
 
     resume_data = {
         "filename": file.filename,
@@ -68,24 +96,6 @@ async def analyze_resume(
 
     readiness = compute_from_student(resume_data)
     resume_data["career_readiness"] = readiness
-
-    job_match = None
-    if job_id:
-        db = await get_database()
-        try:
-            job_oid = ObjectId(job_id)
-        except Exception:
-            raise HTTPException(status_code=404, detail="Job not found")
-        job_doc = await db.database.job_profiles.find_one({"_id": job_oid})
-        if not job_doc:
-            raise HTTPException(status_code=404, detail="Job not found")
-        semantic_result = match_skills_semantic(student_skills, job_doc.get("required_skills", []))
-        job_match = {
-            **semantic_result,
-            "job_id": job_id,
-            "job_title": job_doc.get("title"),
-            "company": job_doc.get("company"),
-        }
 
     # Return analysis results directly — NO database writes, NO profile changes
     return JSONResponse(content={
@@ -107,6 +117,8 @@ async def upload_resume(
     career_goal: Optional[str] = Form(None),
     current_user: dict = Depends(get_current_user)
 ):
+    if current_user.get("role") == "admin":
+        raise HTTPException(status_code=403, detail="Admin accounts do not have student resumes.")
     if file.content_type not in (
         "application/pdf",
         "application/msword",
@@ -195,6 +207,8 @@ async def upload_resume(
 
 @router.get("/student/me")
 async def get_my_profile(current_user: dict = Depends(get_current_user)):
+    if current_user.get("role") == "admin":
+        raise HTTPException(status_code=403, detail="Admin accounts do not have student profiles.")
     db = await get_database()
     user_id = current_user["id"]
     
@@ -240,6 +254,8 @@ async def update_my_profile(
     data: StudentProfileUpdate,
     current_user: dict = Depends(get_current_user)
 ):
+    if current_user.get("role") == "admin":
+        raise HTTPException(status_code=403, detail="Admin accounts do not have student profiles.")
     db = await get_database()
     user_id = current_user["id"]
 

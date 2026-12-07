@@ -8,10 +8,10 @@ const client = axios.create({
     timeout: 65000 // Allow Render free-tier cold starts (up to ~60s) without premature abort
 });
 
-// Request interceptor to attach access token
+// Request interceptor to attach tab-scoped access token
 client.interceptors.request.use(
     (config) => {
-        const token = localStorage.getItem('access_token');
+        const token = sessionStorage.getItem('access_token') || localStorage.getItem('access_token');
         if (token) {
             config.headers.Authorization = `Bearer ${token}`;
         }
@@ -19,6 +19,15 @@ client.interceptors.request.use(
     },
     (error) => Promise.reject(error)
 );
+
+function parseJwtPayload(token) {
+    try {
+        const base64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+        return JSON.parse(atob(base64));
+    } catch {
+        return null;
+    }
+}
 
 // Response interceptor to handle token refresh
 client.interceptors.response.use(
@@ -31,13 +40,20 @@ client.interceptors.response.use(
         // If 401 on a protected request and we haven't already retried
         if (error.response?.status === 401 && !isAuthEndpoint && !originalRequest._retry) {
             originalRequest._retry = true;
+            const expectedUserId = sessionStorage.getItem('auth_user_id') || '';
             
             try {
                 const res = await axios.post(`${API_URL}/auth/refresh`, {}, {
-                    withCredentials: true // send httpOnly cookie
+                    withCredentials: true, // send httpOnly cookie
+                    headers: expectedUserId ? { 'X-Expected-User-Id': expectedUserId } : {},
                 });
                 
                 const { access_token } = res.data;
+                const payload = parseJwtPayload(access_token);
+                if (expectedUserId && payload?.sub && payload.sub !== expectedUserId) {
+                    throw new Error('Refreshed token belongs to a different user');
+                }
+                sessionStorage.setItem('access_token', access_token);
                 localStorage.setItem('access_token', access_token);
                 
                 // Retry the original request
@@ -45,7 +61,10 @@ client.interceptors.response.use(
                 return client(originalRequest);
                 
             } catch (refreshError) {
-                // If refresh fails, log out
+                // If refresh fails or belongs to another user logged in on another tab, clear tab session
+                sessionStorage.removeItem('access_token');
+                sessionStorage.removeItem('auth_user_id');
+                sessionStorage.removeItem('auth_user_role');
                 localStorage.removeItem('access_token');
                 window.location.href = '/login';
                 return Promise.reject(refreshError);

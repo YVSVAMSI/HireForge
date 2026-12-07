@@ -9,6 +9,7 @@ from app.models.schemas import ApplicationCreate, DEFAULT_PLACEMENT_ROUNDS
 from app.services.database import get_database
 from app.services.eligibility import evaluate_student_eligibility
 from app.services.semantic_matcher import match_skills_semantic
+from app.services.ats import compute_ats_score
 
 router = APIRouter()
 
@@ -61,6 +62,8 @@ async def submit_application(
     current_user: dict = Depends(get_current_user),
 ):
     """Submit an eligibility-gated application to a placement drive."""
+    if current_user.get("role") == "admin":
+        raise HTTPException(status_code=403, detail="Admin accounts cannot submit student applications.")
     db = await get_database()
     user_id = current_user["id"]
 
@@ -96,7 +99,18 @@ async def submit_application(
     if payload.resume_mode == "general":
         resume = (student_profile or {}).get("resume") or {}
         if ats_score is None:
-            ats_score = resume.get("ats", {}).get("score", 0)
+            jd_text = (job.get("jd_text") or job.get("description") or "").strip()
+            if resume.get("raw_text") or jd_text or job.get("required_skills"):
+                ats_eval = compute_ats_score(
+                    resume.get("raw_text", ""),
+                    resume.get("canonical", []),
+                    jd_text=jd_text,
+                    required_skills=job.get("required_skills", []),
+                    preferred_skills=job.get("preferred_skills", []),
+                )
+                ats_score = ats_eval.get("score", 0)
+            else:
+                ats_score = resume.get("ats", {}).get("score", 0)
         if match_score is None or matched_skills is None or missing_skills is None:
             student_skills = [s["skill"] for s in resume.get("canonical", []) if "skill" in s]
             sem = match_skills_semantic(student_skills, job.get("required_skills", []))

@@ -44,6 +44,9 @@ class JobProfile(BaseModel):
     deadline: Optional[str] = None
     rounds: Optional[List[str]] = None
     eligibility_criteria: Optional[Dict[str, Any]] = None
+    jd_text: Optional[str] = None
+    jd_filename: Optional[str] = None
+    has_jd_file: Optional[bool] = None
 
 class Company(BaseModel):
     id: str
@@ -124,6 +127,7 @@ class AdminJobCreate(BaseModel):
     company: str
     location: str = ""
     description: str = ""
+    jd_text: Optional[str] = None
     required_skills: List[str] = []
     preferred_skills: List[str] = []
     experience_level: str = "Entry-level"
@@ -138,6 +142,7 @@ class AdminJobUpdate(BaseModel):
     company: Optional[str] = None
     location: Optional[str] = None
     description: Optional[str] = None
+    jd_text: Optional[str] = None
     required_skills: Optional[List[str]] = None
     preferred_skills: Optional[List[str]] = None
     experience_level: Optional[str] = None

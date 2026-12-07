@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Request
+from starlette.datastructures import UploadFile as StarletteUploadFile
 from bson import ObjectId
 from datetime import datetime
 from typing import List, Optional, Dict, Any
@@ -54,6 +55,25 @@ def _parse_int(val: Any) -> Optional[int]:
     return int(val)
 
 
+def _normalize_rounds(raw_rounds: Optional[List[str]]) -> List[str]:
+    if not raw_rounds:
+        return list(DEFAULT_PLACEMENT_ROUNDS)
+    cleaned: List[str] = []
+    seen = set()
+    for r in raw_rounds:
+        name = str(r).strip()
+        if name and name.lower() not in seen:
+            cleaned.append(name)
+            seen.add(name.lower())
+    if not cleaned:
+        return list(DEFAULT_PLACEMENT_ROUNDS)
+    if cleaned[0].lower() != "applied":
+        cleaned = ["Applied"] + cleaned
+    if cleaned[-1].lower() != "offer":
+        cleaned = cleaned + ["Offer"]
+    return cleaned
+
+
 def _serialize_job(job: Dict[str, Any], applicant_count: Optional[int] = None) -> Dict[str, Any]:
     created_at = job.get("created_at")
     out = {
@@ -62,6 +82,9 @@ def _serialize_job(job: Dict[str, Any], applicant_count: Optional[int] = None) -
         "company": job.get("company", ""),
         "location": job.get("location", ""),
         "description": job.get("description", ""),
+        "jd_text": job.get("jd_text") or job.get("description", ""),
+        "jd_filename": job.get("jd_filename"),
+        "has_jd_file": bool(job.get("jd_filepath")),
         "required_skills": job.get("required_skills", []),
         "preferred_skills": job.get("preferred_skills", []),
         "experience_level": job.get("experience_level", ""),
@@ -87,19 +110,22 @@ async def create_placement_drive(
     """
     content_type = request.headers.get("content-type", "")
     extracted_text = ""
+    jd_filename = None
+    jd_filepath = None
 
     if "multipart/form-data" in content_type:
         form = await request.form()
         uploaded = form.get("file")
-        if uploaded is not None and isinstance(uploaded, UploadFile) and uploaded.filename:
+        if uploaded is not None and isinstance(uploaded, StarletteUploadFile) and uploaded.filename:
             if uploaded.content_type not in (
                 "application/pdf",
                 "application/msword",
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             ):
                 raise HTTPException(status_code=400, detail="Unsupported JD file type. Upload PDF/DOCX/DOC.")
-            filepath = save_uploaded_file(uploaded, UPLOAD_DIR)
-            extracted_text = extract_text_from_file(filepath)
+            jd_filepath = save_uploaded_file(uploaded, UPLOAD_DIR)
+            jd_filename = uploaded.filename
+            extracted_text = extract_text_from_file(jd_filepath)
 
         raw_elig = form.get("eligibility_criteria")
         if raw_elig and isinstance(raw_elig, str):
@@ -124,6 +150,7 @@ async def create_placement_drive(
         if not description and extracted_text:
             description = extracted_text[:5000]
 
+        jd_text_val = (form.get("jd_text") or "").strip() or extracted_text or description
         rounds_list = _parse_list_field(form.get("rounds")) or None
 
         payload = AdminJobCreate(
@@ -131,6 +158,7 @@ async def create_placement_drive(
             company=str(form.get("company") or "").strip(),
             location=str(form.get("location") or "").strip(),
             description=description,
+            jd_text=jd_text_val,
             required_skills=req_skills,
             preferred_skills=_parse_list_field(form.get("preferred_skills")),
             experience_level=str(form.get("experience_level") or "Entry-level").strip(),
@@ -154,13 +182,17 @@ async def create_placement_drive(
         if payload.eligibility_criteria
         else {}
     )
-    rounds = payload.rounds if payload.rounds else list(DEFAULT_PLACEMENT_ROUNDS)
+    rounds = _normalize_rounds(payload.rounds)
+    final_jd_text = (payload.jd_text or "").strip() or payload.description
 
     job_doc = {
         "title": payload.title,
         "company": payload.company,
         "location": payload.location,
         "description": payload.description,
+        "jd_text": final_jd_text,
+        "jd_filename": jd_filename,
+        "jd_filepath": jd_filepath,
         "required_skills": payload.required_skills,
         "preferred_skills": payload.preferred_skills,
         "experience_level": payload.experience_level,
@@ -211,6 +243,8 @@ async def update_placement_drive(job_id: str, payload: AdminJobUpdate):
         raise HTTPException(status_code=404, detail="Job not found")
 
     update_fields = payload.model_dump(exclude_unset=True)
+    if "rounds" in update_fields and update_fields["rounds"] is not None:
+        update_fields["rounds"] = _normalize_rounds(update_fields["rounds"])
     if "eligibility_criteria" in update_fields and update_fields["eligibility_criteria"] is not None:
         if isinstance(payload.eligibility_criteria, EligibilityCriteria):
             update_fields["eligibility_criteria"] = payload.eligibility_criteria.model_dump(exclude_none=True)

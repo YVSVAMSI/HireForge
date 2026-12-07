@@ -30,7 +30,7 @@ const FONT = "'DM Sans', system-ui, sans-serif";
 export default function Navigation() {
   const location = useLocation();
   const [scrolled, setScrolled] = useState(false);
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 10);
@@ -156,16 +156,38 @@ export default function Navigation() {
           {/* CTA */}
           <div className="flex items-center gap-2">
             {user ? (
-                <Link 
-                    to="/profile"
-                    className="hidden md:flex items-center gap-2 px-4 py-2 hover:bg-gray-100 rounded-full transition-colors"
-                    style={{ fontSize: 15, fontWeight: 500, color: '#111111', textDecoration: 'none' }}
-                >
-                    <div className="w-6 h-6 bg-[#E6FAFA] text-[#008080] rounded-full flex items-center justify-center text-xs font-bold">
-                        {user.name.charAt(0)}
-                    </div>
-                    {user.name.split(' ')[0]}
-                </Link>
+                user.role === "admin" ? (
+                  <div className="hidden md:flex items-center gap-2">
+                    <Link
+                      to="/admin"
+                      className="flex items-center gap-2 px-4 py-2 hover:bg-gray-100 rounded-full transition-colors"
+                      style={{ fontSize: 15, fontWeight: 500, color: '#111111', textDecoration: 'none' }}
+                    >
+                      <div className="w-6 h-6 bg-[#111111] text-white rounded-full flex items-center justify-center text-xs font-bold">
+                        A
+                      </div>
+                      <span>Admin</span>
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={logout}
+                      className="px-3 py-1.5 text-sm font-medium text-rose-600 hover:bg-rose-50 rounded-full transition-colors"
+                    >
+                      Sign out
+                    </button>
+                  </div>
+                ) : (
+                  <Link 
+                      to="/profile"
+                      className="hidden md:flex items-center gap-2 px-4 py-2 hover:bg-gray-100 rounded-full transition-colors"
+                      style={{ fontSize: 15, fontWeight: 500, color: '#111111', textDecoration: 'none' }}
+                  >
+                      <div className="w-6 h-6 bg-[#E6FAFA] text-[#008080] rounded-full flex items-center justify-center text-xs font-bold">
+                          {user.name.charAt(0)}
+                      </div>
+                      {user.name.split(' ')[0]}
+                  </Link>
+                )
             ) : (
                 <div className="hidden md:flex items-center gap-3">
                     <Link

@@ -624,3 +624,128 @@ async def test_admin_rbac_and_round_progression_notifications(fake_db):
         dash_res = await client.get("/api/dashboard", headers=_auth_header(student_a))
         assert dash_res.status_code == 200
         assert dash_res.json()["notifications_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_custom_rounds_jd_delivery_google_ats_and_role_isolation(fake_db):
+    admin_user = {
+        "_id": ObjectId(),
+        "email": "admin@college.edu",
+        "name": "Placement Admin",
+        "role": "admin",
+    }
+    student_user = {
+        "_id": ObjectId(),
+        "email": "xyz@college.edu",
+        "name": "XYZ Student",
+        "role": "student",
+    }
+    fake_db.database.users.docs.extend([admin_user, student_user])
+    fake_db.database.student_profiles.docs.append({
+        "user_id": str(student_user["_id"]),
+        "cgpa": 9.4,
+        "tenth_pct": 90.0,
+        "twelfth_pct": 92.0,
+        "branch": "CSE",
+        "active_backlogs": 0,
+    })
+
+    jd_bytes = _make_docx_bytes(
+        "Google SWE Job Description\n"
+        "Required: Python, Go, Distributed Systems, Kubernetes, SQL.\n"
+        "Responsibilities: Design low-latency microservices and optimize p99 latency."
+    )
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # Admin cannot access or mutate student profile/applications
+        assert (await client.get("/api/student/me", headers=_auth_header(admin_user))).status_code == 403
+        assert (
+            await client.post(
+                "/api/student/profile",
+                headers=_auth_header(admin_user),
+                json={"college": "Dayananda", "cgpa": 9.1},
+            )
+        ).status_code == 403
+
+        # Admin uploads JD file + custom selection process rounds
+        create_res = await client.post(
+            "/api/admin/jobs",
+            headers=_auth_header(admin_user),
+            data={
+                "company": "Google",
+                "title": "SWE University Grad",
+                "location": "Bengaluru",
+                "required_skills": "Python, Go, Kubernetes, SQL",
+                "rounds": '["Coding Screen", "System Design", "Googleyness"]',
+                "min_cgpa": "8.5",
+            },
+            files={
+                "file": (
+                    "Google_SWE_JD.docx",
+                    jd_bytes,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+        )
+        assert create_res.status_code == 200
+        job_data = create_res.json()
+        assert job_data["rounds"] == ["Applied", "Coding Screen", "System Design", "Googleyness", "Offer"]
+        assert job_data["jd_filename"] == "Google_SWE_JD.docx"
+        assert job_data["has_jd_file"] is True
+        assert "Distributed Systems" in job_data["jd_text"]
+        job_id = job_data["id"]
+
+        # Student sees custom rounds & JD metadata in /api/jobs/feed and can download JD
+        feed_res = await client.get("/api/jobs/feed", headers=_auth_header(student_user))
+        assert feed_res.status_code == 200
+        assert feed_res.json()[0]["rounds"] == ["Applied", "Coding Screen", "System Design", "Googleyness", "Offer"]
+        assert feed_res.json()[0]["jd_filename"] == "Google_SWE_JD.docx"
+
+        jd_dl = await client.get(f"/api/jobs/{job_id}/jd", headers=_auth_header(student_user))
+        assert jd_dl.status_code == 200
+        assert len(jd_dl.content) > 0
+
+        # Tailored resume evaluated with Google-style JD ATS scoring
+        strong_resume = _make_docx_bytes(
+            "XYZ Student\nxyz@college.edu | 555-123-4567 | github.com/xyz\n"
+            "Experience\n"
+            "• Engineered distributed microservices in Python and Go on Kubernetes, reducing p99 latency by 42% across 2M requests/day.\n"
+            "• Optimized PostgreSQL and SQL query pipelines, cutting database costs by 30% for 50k users.\n"
+            "Projects\n"
+            "• Built Kubernetes autoscaler in Go handling 10k rps.\n"
+            "Education\nB.Tech CSE\nSkills\nPython, Go, Kubernetes, SQL"
+        )
+        ats_res = await client.post(
+            "/api/analyze_resume",
+            headers=_auth_header(student_user),
+            data={"job_id": job_id},
+            files={
+                "file": (
+                    "google_tailored.docx",
+                    strong_resume,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+        )
+        assert ats_res.status_code == 200
+        ats_body = ats_res.json()["ats"]
+        assert ats_body["mode"] == "jd_evaluated"
+        assert ats_body["xyz_bullets_count"] >= 2
+        assert ats_body["breakdown"]["required_skills_score"] > 0
+        assert ats_body["score"] >= 60
+
+        # Refresh endpoint rejects cross-user session swap via X-Expected-User-Id
+        refresh_token = "cross_tab_test_token"
+        await fake_db.database.user_sessions.insert_one({
+            "user_id": str(admin_user["_id"]),
+            "refresh_token_hash": jwt_service.hash_refresh_token(refresh_token),
+            "expires_at": datetime(2099, 1, 1),
+        })
+        client.cookies.set("refresh_token", refresh_token)
+        mismatch_res = await client.post(
+            "/api/auth/refresh",
+            headers={"X-Expected-User-Id": str(student_user["_id"])},
+        )
+        assert mismatch_res.status_code == 401
+
