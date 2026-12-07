@@ -32,7 +32,7 @@ async def get_job_profiles():
     """Get all job profiles"""
     db = await get_database()
     jobs = []
-    async for job in db.database.job_profiles.find():
+    async for job in db.database.job_profiles.find({}, {"jd_file_b64": 0}):
         jobs.append(JobProfile(
             id=str(job["_id"]),
             title=job["title"],
@@ -62,7 +62,7 @@ async def get_job_feed(current_user: dict = Depends(get_current_user)):
         applied_job_ids.add(str(app["job_id"]))
 
     feed = []
-    async for job in db.database.job_profiles.find().sort("created_at", -1):
+    async for job in db.database.job_profiles.find({}, {"jd_file_b64": 0}).sort("created_at", -1):
         job_id = str(job["_id"])
         eligibility = evaluate_student_eligibility(student_profile, job)
         feed.append({
@@ -78,7 +78,7 @@ async def get_job_feed(current_user: dict = Depends(get_current_user)):
             "jd_text": job.get("jd_text") or job.get("description", ""),
             "jd_filename": job.get("jd_filename"),
             "jd_content_type": job.get("jd_content_type"),
-            "has_jd_file": bool(job.get("jd_file_b64") or job.get("jd_filepath")),
+            "has_jd_file": bool(job.get("has_jd_file") or job.get("jd_file_b64") or job.get("jd_filepath") or job.get("jd_filename")),
             "deadline": job.get("deadline"),
             "rounds": job.get("rounds") or DEFAULT_PLACEMENT_ROUNDS,
             "eligibility_criteria": job.get("eligibility_criteria") or {},

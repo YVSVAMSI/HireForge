@@ -41,7 +41,7 @@ def _serialize_job_summary(job: Dict[str, Any], elig: Dict[str, Any], already_ap
         "description": job.get("description", ""),
         "jd_text": job.get("jd_text") or job.get("description", ""),
         "jd_filename": job.get("jd_filename"),
-        "has_jd_file": bool(job.get("jd_file_b64") or job.get("jd_filepath")),
+        "has_jd_file": bool(job.get("has_jd_file") or job.get("jd_file_b64") or job.get("jd_filepath") or job.get("jd_filename")),
         "required_skills": job.get("required_skills", []),
         "preferred_skills": job.get("preferred_skills", []),
         "rounds": job.get("rounds") or DEFAULT_PLACEMENT_ROUNDS,
@@ -204,7 +204,7 @@ async def get_eligible_placements(current_user: dict = Depends(get_current_user)
         applied_job_ids.add(str(app["job_id"]))
 
     eligible_jobs = []
-    async for job in db.database.job_profiles.find().sort("created_at", -1):
+    async for job in db.database.job_profiles.find({}, {"jd_file_b64": 0}).sort("created_at", -1):
         elig = evaluate_student_eligibility(student_profile, job)
         if elig["eligible"]:
             eligible_jobs.append(_serialize_job_summary(job, elig, str(job["_id"]) in applied_job_ids))
@@ -227,7 +227,7 @@ async def get_preparation_context(
     except Exception:
         raise HTTPException(status_code=404, detail="Placement drive not found")
 
-    job = await db.database.job_profiles.find_one({"_id": oid})
+    job = await db.database.job_profiles.find_one({"_id": oid}, {"jd_file_b64": 0})
     if not job:
         raise HTTPException(status_code=404, detail="Placement drive not found")
 
@@ -271,7 +271,7 @@ async def update_preparation_progress(
     except Exception:
         raise HTTPException(status_code=404, detail="Placement drive not found")
 
-    job = await db.database.job_profiles.find_one({"_id": oid})
+    job = await db.database.job_profiles.find_one({"_id": oid}, {"jd_file_b64": 0})
     if not job:
         raise HTTPException(status_code=404, detail="Placement drive not found")
 
@@ -322,7 +322,7 @@ async def preparation_chat(
     except Exception:
         raise HTTPException(status_code=404, detail="Placement drive not found")
 
-    job = await db.database.job_profiles.find_one({"_id": oid})
+    job = await db.database.job_profiles.find_one({"_id": oid}, {"jd_file_b64": 0})
     if not job:
         raise HTTPException(status_code=404, detail="Placement drive not found")
 

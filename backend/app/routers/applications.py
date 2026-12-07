@@ -72,7 +72,7 @@ async def submit_application(
     except Exception:
         raise HTTPException(status_code=404, detail="Job not found")
 
-    job = await db.database.job_profiles.find_one({"_id": job_oid})
+    job = await db.database.job_profiles.find_one({"_id": job_oid}, {"jd_file_b64": 0})
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
 

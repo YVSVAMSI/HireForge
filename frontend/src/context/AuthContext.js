@@ -83,7 +83,12 @@ export const AuthProvider = ({ children }) => {
 
     return (
         <AuthContext.Provider value={{ user, loading, login, register, logout }}>
-            {!loading && children}
+            {loading ? (
+                <div className="min-h-screen flex flex-col items-center justify-center bg-[#FAFAFA] text-neutral-600 text-sm gap-3">
+                    <div className="w-7 h-7 rounded-full border-2 border-neutral-300 border-t-black animate-spin" />
+                    <div>Connecting to Career Co-Pilot...</div>
+                </div>
+            ) : children}
         </AuthContext.Provider>
     );
 };

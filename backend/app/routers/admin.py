@@ -87,7 +87,7 @@ def _serialize_job(job: Dict[str, Any], applicant_count: Optional[int] = None) -
         "jd_text": job.get("jd_text") or job.get("description", ""),
         "jd_filename": job.get("jd_filename"),
         "jd_content_type": job.get("jd_content_type"),
-        "has_jd_file": bool(job.get("jd_file_b64") or job.get("jd_filepath")),
+        "has_jd_file": bool(job.get("has_jd_file") or job.get("jd_file_b64") or job.get("jd_filepath") or job.get("jd_filename")),
         "required_skills": job.get("required_skills", []),
         "preferred_skills": job.get("preferred_skills", []),
         "experience_level": job.get("experience_level", ""),
@@ -228,6 +228,7 @@ async def create_placement_drive(
         "jd_filepath": jd_filepath,
         "jd_file_b64": jd_file_b64,
         "jd_content_type": jd_content_type,
+        "has_jd_file": bool(jd_file_b64 or jd_filepath),
         "required_skills": payload.required_skills,
         "preferred_skills": payload.preferred_skills,
         "experience_level": payload.experience_level,
@@ -263,7 +264,7 @@ async def list_admin_jobs():
         counts[jid] = counts.get(jid, 0) + 1
 
     jobs = []
-    async for job in db.database.job_profiles.find().sort("created_at", -1):
+    async for job in db.database.job_profiles.find({}, {"jd_file_b64": 0}).sort("created_at", -1):
         jid = str(job["_id"])
         jobs.append(_serialize_job(job, applicant_count=counts.get(jid, 0)))
     return jobs
@@ -293,7 +294,7 @@ async def update_placement_drive(job_id: str, payload: AdminJobUpdate):
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Job not found")
 
-    updated = await db.database.job_profiles.find_one({"_id": oid})
+    updated = await db.database.job_profiles.find_one({"_id": oid}, {"jd_file_b64": 0})
     applicant_count = await db.database.applications.count_documents({"job_id": job_id})
     return _serialize_job(updated, applicant_count=applicant_count)
 
@@ -323,7 +324,7 @@ async def list_job_applicants(job_id: str):
     except Exception:
         raise HTTPException(status_code=404, detail="Job not found")
 
-    job = await db.database.job_profiles.find_one({"_id": oid})
+    job = await db.database.job_profiles.find_one({"_id": oid}, {"_id": 1})
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
 

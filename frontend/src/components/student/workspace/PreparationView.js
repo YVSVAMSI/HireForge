@@ -283,17 +283,17 @@ export default function PreparationView({ initialJobId = null }) {
 
   return (
     <div className="flex flex-col gap-5 w-full mt-4">
-      {/* Top Bar: Role Switcher & Progress */}
-      <div className="bg-white border border-neutral-200 rounded-xl p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1 flex-1">
-          <div className="text-[11px] font-bold uppercase tracking-widest text-[#008080]">
-            Target Eligible Placement
-          </div>
-          <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+      {/* Top Bar: Non-overlapping stacked rows */}
+      <div className="bg-white border border-neutral-200 rounded-xl p-5 shadow-sm space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1.5 min-w-0 flex-1">
+            <div className="text-[11px] font-bold uppercase tracking-widest text-[#008080]">
+              Target Eligible Placement
+            </div>
             <select
               value={selectedJobId}
               onChange={(e) => handleJobChange(e.target.value)}
-              className="px-3.5 py-2 rounded-xl border border-neutral-300 bg-neutral-50 font-bold text-neutral-900 text-sm focus:outline-none focus:border-black"
+              className="w-full md:w-auto md:min-w-[320px] max-w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-neutral-50 font-bold text-neutral-900 text-sm focus:outline-none focus:border-black"
             >
               {eligibleJobs.map((ej) => (
                 <option key={ej.id} value={ej.id}>
@@ -301,44 +301,58 @@ export default function PreparationView({ initialJobId = null }) {
                 </option>
               ))}
             </select>
-            {job && (
-              <span className="text-xs text-neutral-500">
-                Rounds: {(job.rounds || []).join(" → ")}
-              </span>
-            )}
+          </div>
+
+          <div className="flex items-center justify-between md:justify-end gap-4 shrink-0">
+            <div className="md:text-right">
+              <div className="text-[11px] font-bold uppercase text-neutral-400">
+                Roadmap Progress
+              </div>
+              <div className="text-sm font-bold text-neutral-900">
+                {progress.completed_count} / {progress.total_count} topics ({progress.completion_pct}%)
+              </div>
+            </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-4">
-          <div className="text-right">
-            <div className="text-[11px] font-bold uppercase text-neutral-400">
-              Roadmap Progress
+        {job && (
+          <div className="pt-3 border-t border-neutral-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-neutral-600">
+              <span className="font-bold text-neutral-500 uppercase text-[10px] mr-1">Rounds:</span>
+              {(job.rounds || []).map((r, i) => (
+                <React.Fragment key={`${r}-${i}`}>
+                  <span className="px-2 py-0.5 rounded bg-neutral-100 text-neutral-800 font-medium">
+                    {r}
+                  </span>
+                  {i < (job.rounds || []).length - 1 && (
+                    <span className="text-neutral-400">→</span>
+                  )}
+                </React.Fragment>
+              ))}
             </div>
-            <div className="text-sm font-bold text-neutral-900">
-              {progress.completed_count} / {progress.total_count} topics ({progress.completion_pct}%)
+
+            <div className="flex gap-1.5 bg-neutral-100 p-1 rounded-xl self-start sm:self-auto shrink-0">
+              {[
+                { id: "chat", label: "AI Mentor Chat" },
+                { id: "roadmap", label: "Roadmap" },
+                { id: "overview", label: "Job & Gaps" },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveSection(tab.id)}
+                  className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
+                    activeSection === tab.id
+                      ? "bg-neutral-900 text-white"
+                      : "text-neutral-600 hover:text-neutral-900"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
           </div>
-          <div className="flex gap-1.5 bg-neutral-100 p-1 rounded-xl">
-            {[
-              { id: "chat", label: "AI Mentor Chat" },
-              { id: "roadmap", label: "Roadmap" },
-              { id: "overview", label: "Job & Gaps" },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveSection(tab.id)}
-                className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors ${
-                  activeSection === tab.id
-                    ? "bg-neutral-900 text-white"
-                    : "text-neutral-600 hover:text-neutral-900"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-        </div>
+        )}
       </div>
 
       {contextError && (

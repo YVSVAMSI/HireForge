@@ -41,7 +41,7 @@ async def get_learning_roadmap(
 
     if job_id:
         try:
-            job = await db.database.job_profiles.find_one({"_id": ObjectId(job_id)})
+            job = await db.database.job_profiles.find_one({"_id": ObjectId(job_id)}, {"jd_file_b64": 0})
             if job:
                 target_skills = job.get("required_skills", []) + job.get("preferred_skills", [])
         except:
@@ -126,7 +126,7 @@ async def semantic_job_match(
 
     resume = profile["resume"]
     try:
-        job = await db.database.job_profiles.find_one({"_id": ObjectId(job_id)})
+        job = await db.database.job_profiles.find_one({"_id": ObjectId(job_id)}, {"jd_file_b64": 0})
     except Exception:
         raise HTTPException(status_code=404, detail="Job not found")
 

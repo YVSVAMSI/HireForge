@@ -414,21 +414,28 @@ export default function Home() {
                 </div>
 
                 {/* Extracted Skills */}
-                <div>
-                  <div className="text-xs font-bold uppercase tracking-wider text-neutral-500 mb-2">
-                    Extracted Skills ({snapshotResult.canonical?.length || 0})
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {(snapshotResult.canonical || []).map((c, idx) => (
-                      <span key={`${c.skill}-${idx}`} className="px-2.5 py-1 rounded-md bg-[#E6FAFA] text-[#008080] text-xs font-semibold">
-                        {c.skill}
-                      </span>
-                    ))}
-                    {(!snapshotResult.canonical || snapshotResult.canonical.length === 0) && (
-                      <span className="text-xs text-neutral-500">No canonical skills extracted.</span>
-                    )}
-                  </div>
-                </div>
+                {(() => {
+                  const uniqueSkills = Array.from(
+                    new Set((snapshotResult.canonical || []).map((c) => c.skill).filter(Boolean))
+                  );
+                  return (
+                    <div>
+                      <div className="text-xs font-bold uppercase tracking-wider text-neutral-500 mb-2">
+                        Extracted Skills ({uniqueSkills.length})
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {uniqueSkills.map((skill) => (
+                          <span key={skill} className="px-2.5 py-1 rounded-md bg-[#E6FAFA] text-[#008080] text-xs font-semibold">
+                            {skill}
+                          </span>
+                        ))}
+                        {uniqueSkills.length === 0 && (
+                          <span className="text-xs text-neutral-500">No canonical skills extracted.</span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Extracted Structured Resume Details */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
@@ -436,9 +443,9 @@ export default function Home() {
                     <div className="font-bold uppercase text-neutral-500 mb-2">
                       Education ({snapshotResult.structured_profile?.education?.length || 0})
                     </div>
-                    <ul className="space-y-1 text-neutral-700">
+                    <ul className="space-y-1.5 text-neutral-700">
                       {(snapshotResult.structured_profile?.education || []).slice(0, 4).map((ed, i) => (
-                        <li key={i}>• {typeof ed === "string" ? ed : ed.degree || ed.institution || JSON.stringify(ed)}</li>
+                        <li key={i}>• {typeof ed === "string" ? ed : ed.text || ed.degree || ed.institution || "Degree entry"}</li>
                       ))}
                       {!(snapshotResult.structured_profile?.education?.length) && <li className="text-neutral-400">None detected</li>}
                     </ul>
@@ -446,13 +453,13 @@ export default function Home() {
 
                   <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200">
                     <div className="font-bold uppercase text-neutral-500 mb-2">
-                      Experience ({snapshotResult.structured_profile?.experience?.length || 0})
+                      Experience ({(snapshotResult.structured_profile?.experience || snapshotResult.structured_profile?.internships || []).length})
                     </div>
-                    <ul className="space-y-1 text-neutral-700">
-                      {(snapshotResult.structured_profile?.experience || []).slice(0, 4).map((ex, i) => (
-                        <li key={i}>• {typeof ex === "string" ? ex : ex.role || ex.company || ex.title || JSON.stringify(ex)}</li>
+                    <ul className="space-y-1.5 text-neutral-700">
+                      {(snapshotResult.structured_profile?.experience || snapshotResult.structured_profile?.internships || []).slice(0, 4).map((ex, i) => (
+                        <li key={i}>• {typeof ex === "string" ? ex : ex.text || ex.role || ex.company || ex.title || "Experience entry"}</li>
                       ))}
-                      {!(snapshotResult.structured_profile?.experience?.length) && <li className="text-neutral-400">None detected</li>}
+                      {!((snapshotResult.structured_profile?.experience || snapshotResult.structured_profile?.internships || []).length) && <li className="text-neutral-400">None detected</li>}
                     </ul>
                   </div>
 
@@ -460,9 +467,18 @@ export default function Home() {
                     <div className="font-bold uppercase text-neutral-500 mb-2">
                       Projects ({snapshotResult.structured_profile?.projects?.length || 0})
                     </div>
-                    <ul className="space-y-1 text-neutral-700">
+                    <ul className="space-y-2 text-neutral-700">
                       {(snapshotResult.structured_profile?.projects || []).slice(0, 4).map((pr, i) => (
-                        <li key={i}>• {typeof pr === "string" ? pr : pr.name || pr.title || JSON.stringify(pr)}</li>
+                        <li key={i}>
+                          <div className="font-semibold text-neutral-900">
+                            • {typeof pr === "string" ? pr : pr.title || pr.name || "Project"}
+                          </div>
+                          {pr?.technologies?.length > 0 && (
+                            <div className="text-[11px] text-[#008080] pl-2.5 mt-0.5">
+                              {pr.technologies.join(", ")}
+                            </div>
+                          )}
+                        </li>
                       ))}
                       {!(snapshotResult.structured_profile?.projects?.length) && <li className="text-neutral-400">None detected</li>}
                     </ul>

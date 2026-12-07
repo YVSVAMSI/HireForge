@@ -44,7 +44,14 @@ async def analyze_resume(
     filepath = save_uploaded_file(file, UPLOAD_DIR)
     text = extract_text_from_file(filepath)
     extracted = extract_skills_from_text(text)
-    canonical = map_skills_bulk([e["text"] for e in extracted])
+    skill_phrases = [e["text"] for e in extracted if e.get("category") in ("TECHNICAL", "SOFT")]
+    raw_canonical = map_skills_bulk(skill_phrases)
+    canonical_map = {}
+    for item in raw_canonical:
+        name = item["skill"]
+        if name not in canonical_map or item.get("score", 0) > canonical_map[name].get("score", 0):
+            canonical_map[name] = item
+    canonical = list(canonical_map.values())
     structured = build_structured_profile(text, extracted, canonical)
 
     if career_goal:
@@ -62,7 +69,7 @@ async def analyze_resume(
             job_oid = ObjectId(job_id)
         except Exception:
             raise HTTPException(status_code=404, detail="Job not found")
-        job_doc = await db.database.job_profiles.find_one({"_id": job_oid})
+        job_doc = await db.database.job_profiles.find_one({"_id": job_oid}, {"jd_file_b64": 0})
         if not job_doc:
             raise HTTPException(status_code=404, detail="Job not found")
 
@@ -144,7 +151,14 @@ async def upload_resume(
     filepath = save_uploaded_file(file, UPLOAD_DIR)
     text = extract_text_from_file(filepath)
     extracted = extract_skills_from_text(text)
-    canonical = map_skills_bulk([e["text"] for e in extracted])
+    skill_phrases = [e["text"] for e in extracted if e.get("category") in ("TECHNICAL", "SOFT")]
+    raw_canonical = map_skills_bulk(skill_phrases)
+    canonical_map = {}
+    for item in raw_canonical:
+        name = item["skill"]
+        if name not in canonical_map or item.get("score", 0) > canonical_map[name].get("score", 0):
+            canonical_map[name] = item
+    canonical = list(canonical_map.values())
     ats = compute_ats_score(text, canonical)
     structured = build_structured_profile(text, extracted, canonical)
     

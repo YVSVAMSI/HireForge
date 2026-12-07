@@ -75,6 +75,16 @@ class FakeAsyncCursor:
         return item
 
 
+def _apply_projection(doc: Dict[str, Any], projection: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    out = deepcopy(doc)
+    if not projection:
+        return out
+    for k, v in projection.items():
+        if v == 0:
+            out.pop(k, None)
+    return out
+
+
 class FakeAsyncCollection:
     def __init__(self, unique_compound: Optional[List[str]] = None):
         self.docs: List[Dict[str, Any]] = []
@@ -83,11 +93,11 @@ class FakeAsyncCollection:
     async def find_one(self, filt: Optional[Dict[str, Any]] = None, projection: Optional[Dict[str, Any]] = None):
         for doc in self.docs:
             if _match_filter(doc, filt):
-                return deepcopy(doc)
+                return _apply_projection(doc, projection)
         return None
 
     def find(self, filt: Optional[Dict[str, Any]] = None, projection: Optional[Dict[str, Any]] = None):
-        matched = [deepcopy(d) for d in self.docs if _match_filter(d, filt)]
+        matched = [_apply_projection(d, projection) for d in self.docs if _match_filter(d, filt)]
         return FakeAsyncCursor(matched)
 
     async def insert_one(self, doc: Dict[str, Any]):
@@ -1071,6 +1081,33 @@ async def test_gemini_preparation_workspace_and_removed_endpoints(fake_db, monke
         assert del_res.status_code == 200
         ctx_cleared = (await client.get(f"/api/preparation/{elig_job_id}/context", headers=_auth_header(student_user))).json()
         assert ctx_cleared["messages"] == []
+
+
+def test_profile_parser_ignores_substrings_and_name_headers():
+    from app.services.profile_parser import extract_education, extract_projects_detailed
+
+    resume_text = (
+        "Vamsi Krishna Yelugoti\n"
+        "Education\n"
+        "B.E in Information Science and Engineering CGPA: 9.3\n"
+        "Dayananda Sagar College of Engineering\n"
+        "Personal Projects\n"
+        "• SmartPark - Parking Slot Booking System\n"
+        "React.js, Node.js, PostgreSQL\n"
+        "- Built implementing secure JWT auth and Database Management Systems (DBMS).\n"
+        "Technical Skills\n"
+        "Python, React, Node.js, PostgreSQL\n"
+    )
+    edu = extract_education(resume_text)
+    assert any("B.E" in e["text"] for e in edu)
+    assert not any("menting" in e["text"].lower() for e in edu)
+    assert not any("ment systems" in e["text"].lower() for e in edu)
+
+    projs = extract_projects_detailed(resume_text)
+    assert len(projs) == 1
+    assert projs[0]["title"] == "SmartPark - Parking Slot Booking System"
+    assert "Vamsi" not in projs[0]["title"]
+
 
 
 
