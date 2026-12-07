@@ -1,6 +1,7 @@
-from fastapi import APIRouter, HTTPException, Depends, Response
+from fastapi import APIRouter, HTTPException, Depends, Response, Query
 from fastapi.responses import FileResponse
 from bson import ObjectId
+import base64
 import os
 from app.models.schemas import JobProfile, Company, DEFAULT_PLACEMENT_ROUNDS
 from app.services.database import get_database
@@ -76,7 +77,8 @@ async def get_job_feed(current_user: dict = Depends(get_current_user)):
             "description": job.get("description", ""),
             "jd_text": job.get("jd_text") or job.get("description", ""),
             "jd_filename": job.get("jd_filename"),
-            "has_jd_file": bool(job.get("jd_filepath") or job.get("jd_text") or job.get("description")),
+            "jd_content_type": job.get("jd_content_type"),
+            "has_jd_file": bool(job.get("jd_file_b64") or job.get("jd_filepath")),
             "deadline": job.get("deadline"),
             "rounds": job.get("rounds") or DEFAULT_PLACEMENT_ROUNDS,
             "eligibility_criteria": job.get("eligibility_criteria") or {},
@@ -90,9 +92,10 @@ async def get_job_feed(current_user: dict = Depends(get_current_user)):
 @router.get("/{job_id}/jd")
 async def download_job_description(
     job_id: str,
+    download: bool = Query(False),
     current_user: dict = Depends(get_current_user),
 ):
-    """Allow authenticated students/admins to view or download the official JD sent by the admin."""
+    """Allow authenticated students/admins to view inline or download the official JD sent by the admin."""
     db = await get_database()
     try:
         oid = ObjectId(job_id)
@@ -103,10 +106,27 @@ async def download_job_description(
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
 
+    disposition = "attachment" if download else "inline"
+    filename = job.get("jd_filename") or f"{job.get('company', 'Company')}_JD.pdf"
+
+    jd_b64 = job.get("jd_file_b64")
+    if jd_b64:
+        raw_bytes = base64.b64decode(jd_b64)
+        media_type = job.get("jd_content_type") or "application/pdf"
+        return Response(
+            content=raw_bytes,
+            media_type=media_type,
+            headers={"Content-Disposition": f'{disposition}; filename="{filename}"'},
+        )
+
     jd_filepath = job.get("jd_filepath")
     if jd_filepath and os.path.exists(jd_filepath):
-        filename = job.get("jd_filename") or f"{job.get('company', 'Company')}_JD.pdf"
-        return FileResponse(jd_filepath, filename=filename)
+        return FileResponse(
+            jd_filepath,
+            media_type=job.get("jd_content_type") or "application/pdf",
+            filename=filename if download else None,
+            headers={"Content-Disposition": f'{disposition}; filename="{filename}"'},
+        )
 
     jd_text = (job.get("jd_text") or job.get("description") or "").strip()
     if jd_text:
@@ -115,7 +135,7 @@ async def download_job_description(
         return Response(
             content=jd_text,
             media_type="text/plain; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="{safe_company}_{safe_title}_JD.txt"'},
+            headers={"Content-Disposition": f'{disposition}; filename="{safe_company}_{safe_title}_JD.txt"'},
         )
 
     raise HTTPException(status_code=404, detail="No official job description attached for this drive.")

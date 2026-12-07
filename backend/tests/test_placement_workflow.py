@@ -749,3 +749,127 @@ async def test_custom_rounds_jd_delivery_google_ats_and_role_isolation(fake_db):
         )
         assert mismatch_res.status_code == 401
 
+
+@pytest.mark.asyncio
+async def test_unrelated_nptel_certificate_scores_low_and_jd_persists_in_db(fake_db):
+    import os
+
+    admin_user = {
+        "_id": ObjectId(),
+        "email": "admin@college.edu",
+        "name": "Placement Admin",
+        "role": "admin",
+    }
+    student_user = {
+        "_id": ObjectId(),
+        "email": "stu@college.edu",
+        "name": "Jane Doe",
+        "role": "student",
+    }
+    fake_db.database.users.docs.extend([admin_user, student_user])
+    fake_db.database.student_profiles.docs.append({
+        "user_id": str(student_user["_id"]),
+        "cgpa": 9.3,
+        "tenth_pct": 90.0,
+        "twelfth_pct": 92.0,
+        "branch": "CSE",
+        "active_backlogs": 0,
+    })
+
+    # Simulate an NPTEL certificate uploaded as JD (non-job certificate text, zero required skills)
+    nptel_bytes = _make_docx_bytes(
+        "NPTEL Online Certification\n"
+        "This certificate is awarded to Jane Doe for completing Elite Gold in Joy of Computing.\n"
+        "Roll No: NPTEL24CS10234 | Consolidated Score: 88% | IIT Ropar"
+    )
+    swe_resume = _make_docx_bytes(
+        "Jane Doe\njane@college.edu | 555-123-4567\n"
+        "Experience\n"
+        "• Engineered microservices in Python, React, Docker, and PostgreSQL, reducing p99 latency by 45% across 1M requests.\n"
+        "• Built CI/CD pipelines on AWS, cutting deployment time by 60%.\n"
+        "Projects\n"
+        "• Distributed Task Queue using FastAPI and Redis.\n"
+        "Education\nB.Tech CSE\nSkills\nPython, React, Docker, PostgreSQL, AWS"
+    )
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        create_res = await client.post(
+            "/api/admin/jobs",
+            headers=_auth_header(admin_user),
+            data={
+                "company": "CertTest Corp",
+                "title": "Software Engineer",
+                "rounds": '["OA", "Technical Interview"]',
+            },
+            files={
+                "file": (
+                    "nptel_cert.docx",
+                    nptel_bytes,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+        )
+        assert create_res.status_code == 200
+        job_id = create_res.json()["id"]
+
+        # Simulate Render ephemeral disk wipe: remove local jd_filepath on disk
+        stored_job = fake_db.database.job_profiles.docs[-1]
+        if stored_job.get("jd_filepath") and os.path.exists(stored_job["jd_filepath"]):
+            os.remove(stored_job["jd_filepath"])
+
+        # Student can STILL view/download the JD file directly from MongoDB jd_file_b64
+        jd_dl = await client.get(f"/api/jobs/{job_id}/jd", headers=_auth_header(student_user))
+        assert jd_dl.status_code == 200
+        assert jd_dl.content == nptel_bytes
+
+        # Resume against NPTEL certificate must NOT score 87/100 or 100% match
+        ats_res = await client.post(
+            "/api/analyze_resume",
+            headers=_auth_header(student_user),
+            data={"job_id": job_id},
+            files={
+                "file": (
+                    "swe_resume.docx",
+                    swe_resume,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+        )
+        assert ats_res.status_code == 200
+        body = ats_res.json()
+        assert body["ats"]["mode"] == "jd_evaluated"
+        assert body["ats"]["score"] < 25
+        assert body["job_match"]["match_score"] < 25
+
+        # Unreadable/empty JD (e.g. scanned image PDF with no description & no skills) -> 0 score, 0% match
+        empty_job_id = ObjectId()
+        await fake_db.database.job_profiles.insert_one({
+            "_id": empty_job_id,
+            "title": "Image PDF Drive",
+            "company": "ScanCorp",
+            "description": "",
+            "jd_text": "",
+            "required_skills": [],
+            "jd_filename": "scanned_cert.pdf",
+            "jd_file_b64": "JVBERi0xLjQK",
+        })
+        unreadable_res = await client.post(
+            "/api/analyze_resume",
+            headers=_auth_header(student_user),
+            data={"job_id": str(empty_job_id)},
+            files={
+                "file": (
+                    "swe_resume.docx",
+                    swe_resume,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+        )
+        assert unreadable_res.status_code == 200
+        ubody = unreadable_res.json()
+        assert ubody["ats"]["mode"] == "jd_unreadable"
+        assert ubody["ats"]["score"] == 0
+        assert ubody["job_match"]["match_score"] == 0.0
+
+

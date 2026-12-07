@@ -3,7 +3,9 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from bson import ObjectId
 from datetime import datetime
 from typing import List, Optional, Dict, Any
+import base64
 import json
+import os
 
 from app.dependencies import require_admin
 from app.models.schemas import (
@@ -84,7 +86,8 @@ def _serialize_job(job: Dict[str, Any], applicant_count: Optional[int] = None) -
         "description": job.get("description", ""),
         "jd_text": job.get("jd_text") or job.get("description", ""),
         "jd_filename": job.get("jd_filename"),
-        "has_jd_file": bool(job.get("jd_filepath")),
+        "jd_content_type": job.get("jd_content_type"),
+        "has_jd_file": bool(job.get("jd_file_b64") or job.get("jd_filepath")),
         "required_skills": job.get("required_skills", []),
         "preferred_skills": job.get("preferred_skills", []),
         "experience_level": job.get("experience_level", ""),
@@ -112,6 +115,9 @@ async def create_placement_drive(
     extracted_text = ""
     jd_filename = None
     jd_filepath = None
+    jd_file_b64 = None
+    jd_content_type = None
+    jd_warning = None
 
     if "multipart/form-data" in content_type:
         form = await request.form()
@@ -123,9 +129,23 @@ async def create_placement_drive(
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             ):
                 raise HTTPException(status_code=400, detail="Unsupported JD file type. Upload PDF/DOCX/DOC.")
+            os.makedirs(UPLOAD_DIR, exist_ok=True)
             jd_filepath = save_uploaded_file(uploaded, UPLOAD_DIR)
             jd_filename = uploaded.filename
-            extracted_text = extract_text_from_file(jd_filepath)
+            jd_content_type = uploaded.content_type
+            with open(jd_filepath, "rb") as f:
+                raw_bytes = f.read()
+            if len(raw_bytes) <= 8 * 1024 * 1024:
+                jd_file_b64 = base64.b64encode(raw_bytes).decode("ascii")
+            try:
+                extracted_text = extract_text_from_file(jd_filepath)
+            except Exception:
+                extracted_text = ""
+            if len((extracted_text or "").strip()) < 15:
+                jd_warning = (
+                    "Uploaded file had little or no selectable text (likely a scanned/image PDF). "
+                    "Students can view/download the PDF, and ATS will rely on your Description and Required Skills."
+                )
 
         raw_elig = form.get("eligibility_criteria")
         if raw_elig and isinstance(raw_elig, str):
@@ -193,6 +213,8 @@ async def create_placement_drive(
         "jd_text": final_jd_text,
         "jd_filename": jd_filename,
         "jd_filepath": jd_filepath,
+        "jd_file_b64": jd_file_b64,
+        "jd_content_type": jd_content_type,
         "required_skills": payload.required_skills,
         "preferred_skills": payload.preferred_skills,
         "experience_level": payload.experience_level,
@@ -214,6 +236,7 @@ async def create_placement_drive(
         **_serialize_job(job_doc, applicant_count=0),
         "notified_count": notified_count,
         "eligible_student_count": notified_count,
+        "jd_warning": jd_warning,
     }
 
 

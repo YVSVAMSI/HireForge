@@ -8,7 +8,7 @@ from app.services.profile_parser import build_structured_profile
 from app.services.career_readiness import compute_from_student
 from app.services.rag.vector_store import index_student_documents
 from app.services.database import get_database
-from app.services.semantic_matcher import match_skills_semantic
+from app.services.semantic_matcher import match_skills_semantic, extract_job_requirements
 from app.models.schemas import StudentProfileUpdate
 from app.utils.storage import save_uploaded_file
 from app.config import UPLOAD_DIR
@@ -66,14 +66,29 @@ async def analyze_resume(
         if not job_doc:
             raise HTTPException(status_code=404, detail="Job not found")
 
+        jd_str = (job_doc.get("jd_text") or job_doc.get("description") or "").strip()
+        req_skills = list(job_doc.get("required_skills") or [])
+        if not req_skills and jd_str:
+            req_skills = extract_job_requirements(jd_str).get("required_skills", [])
+
         ats = compute_ats_score(
             text,
             canonical,
-            jd_text=(job_doc.get("jd_text") or job_doc.get("description") or ""),
-            required_skills=job_doc.get("required_skills", []),
+            jd_text=jd_str,
+            required_skills=req_skills,
             preferred_skills=job_doc.get("preferred_skills", []),
+            jd_provided=True,
         )
-        semantic_result = match_skills_semantic(student_skills, job_doc.get("required_skills", []))
+        if req_skills:
+            semantic_result = match_skills_semantic(student_skills, req_skills)
+        else:
+            semantic_result = {
+                "match_score": ats.get("jd_similarity_pct", 0.0),
+                "matched_skills": [],
+                "missing_skills": [],
+                "semantic_matches": [],
+                "match_details": [],
+            }
         job_match = {
             **semantic_result,
             "job_id": job_id,

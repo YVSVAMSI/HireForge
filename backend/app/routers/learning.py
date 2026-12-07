@@ -135,16 +135,29 @@ async def semantic_job_match(
         raise HTTPException(status_code=404, detail="Job not found")
 
     student_skills = [s["skill"] for s in resume.get("canonical", [])]
-    required = job.get("required_skills", [])
-    match_result = match_skills_semantic(student_skills, required)
     jd_text = (job.get("jd_text") or job.get("description") or "").strip()
+    required = list(job.get("required_skills") or [])
+    if not required and jd_text:
+        required = extract_job_requirements(jd_text).get("required_skills", [])
+
     ats_for_role = compute_ats_score(
         resume.get("raw_text", ""),
         resume.get("canonical", []),
         jd_text=jd_text,
         required_skills=required,
         preferred_skills=job.get("preferred_skills", []),
+        jd_provided=True,
     )
+    if required:
+        match_result = match_skills_semantic(student_skills, required)
+    else:
+        match_result = {
+            "match_score": ats_for_role.get("jd_similarity_pct", 0.0),
+            "matched_skills": [],
+            "missing_skills": [],
+            "semantic_matches": [],
+            "match_details": [],
+        }
 
     recommender = get_recommender()
     resources = recommender.recommend_resources_for_skills(match_result["missing_skills"], student_skills)

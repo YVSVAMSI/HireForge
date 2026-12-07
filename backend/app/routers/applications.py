@@ -8,7 +8,7 @@ from app.dependencies import get_current_user
 from app.models.schemas import ApplicationCreate, DEFAULT_PLACEMENT_ROUNDS
 from app.services.database import get_database
 from app.services.eligibility import evaluate_student_eligibility
-from app.services.semantic_matcher import match_skills_semantic
+from app.services.semantic_matcher import match_skills_semantic, extract_job_requirements
 from app.services.ats import compute_ats_score
 
 router = APIRouter()
@@ -98,22 +98,30 @@ async def submit_application(
 
     if payload.resume_mode == "general":
         resume = (student_profile or {}).get("resume") or {}
+        jd_text = (job.get("jd_text") or job.get("description") or "").strip()
+        req_skills = list(job.get("required_skills") or [])
+        if not req_skills and jd_text:
+            req_skills = extract_job_requirements(jd_text).get("required_skills", [])
+        ats_eval = compute_ats_score(
+            resume.get("raw_text", ""),
+            resume.get("canonical", []),
+            jd_text=jd_text,
+            required_skills=req_skills,
+            preferred_skills=job.get("preferred_skills", []),
+            jd_provided=True,
+        )
         if ats_score is None:
-            jd_text = (job.get("jd_text") or job.get("description") or "").strip()
-            if resume.get("raw_text") or jd_text or job.get("required_skills"):
-                ats_eval = compute_ats_score(
-                    resume.get("raw_text", ""),
-                    resume.get("canonical", []),
-                    jd_text=jd_text,
-                    required_skills=job.get("required_skills", []),
-                    preferred_skills=job.get("preferred_skills", []),
-                )
-                ats_score = ats_eval.get("score", 0)
-            else:
-                ats_score = resume.get("ats", {}).get("score", 0)
+            ats_score = ats_eval.get("score", 0)
         if match_score is None or matched_skills is None or missing_skills is None:
             student_skills = [s["skill"] for s in resume.get("canonical", []) if "skill" in s]
-            sem = match_skills_semantic(student_skills, job.get("required_skills", []))
+            if req_skills:
+                sem = match_skills_semantic(student_skills, req_skills)
+            else:
+                sem = {
+                    "match_score": ats_eval.get("jd_similarity_pct", 0.0),
+                    "matched_skills": [],
+                    "missing_skills": [],
+                }
             if match_score is None:
                 match_score = sem["match_score"]
             if matched_skills is None:

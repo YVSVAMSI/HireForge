@@ -191,15 +191,17 @@ def compute_ats_score(
     jd_text: Optional[str] = None,
     required_skills: Optional[List[str]] = None,
     preferred_skills: Optional[List[str]] = None,
+    jd_provided: bool = False,
 ) -> dict:
     """
     Google-style ATS scoring engine.
-    - When company JD (`jd_text` or `required_skills`) is supplied, evaluates the resume directly against the JD:
+    - When company JD (`jd_provided=True`, or `jd_text` / `required_skills` supplied) is evaluated:
       * Required & Preferred Skill Alignment (35 pts)
       * Contextual JD Relevance via TF-IDF n-gram Cosine Similarity (25 pts)
       * Google XYZ Quantified Impact Bullets (20 pts)
       * ATS Parseability & Section Completeness (10 pts)
       * Conciseness & Anti-Stuffing Readability (10 pts)
+      * Relevance Gate: prevents unrelated JDs / certificates / mismatched resumes from inflating score via formatting points.
     - When no JD is supplied, performs general Google-rubric ATS analysis.
     """
     analyzer = AdvancedATSAnalyzer()
@@ -217,26 +219,57 @@ def compute_ats_score(
     pref_list = [s for s in (preferred_skills or []) if str(s).strip()]
     jd_clean = (jd_text or "").strip()
 
-    has_jd_context = bool(jd_clean or req_list)
+    has_jd_context = jd_provided or bool(jd_clean or req_list)
 
     if has_jd_context:
         if not req_list and jd_clean:
             req_list = extract_job_requirements(jd_clean).get("required_skills", [])
 
-        # 1. Required & Preferred Skill Alignment (0-35 pts)
-        matched_req, missing_req = _match_skill_list(student_skills, raw_text_lower, req_list)
-        matched_pref, missing_pref = _match_skill_list(student_skills, raw_text_lower, pref_list)
-
-        req_ratio = (len(matched_req) / len(req_list)) if req_list else 1.0
-        pref_ratio = (len(matched_pref) / len(pref_list)) if pref_list else req_ratio
-        skill_alignment_score = round(req_ratio * 28.0 + pref_ratio * 7.0, 1)
+        # If neither readable JD text (>= 15 chars) nor required skills exist (e.g. image-only PDF), do not fabricate a score
+        if len(jd_clean) < 15 and not req_list:
+            return {
+                "score": 0,
+                "mode": "jd_unreadable",
+                "jd_similarity_pct": 0.0,
+                "xyz_bullets_count": metrics_analysis["xyz_bullets"],
+                "matched_keywords": [],
+                "missing_keywords": [],
+                "breakdown": {
+                    "required_skills_score": 0.0,
+                    "jd_relevance_score": 0.0,
+                    "xyz_impact_score": 0.0,
+                    "structure_score": 0.0,
+                    "readability_score": 0.0,
+                    "word_count": word_count,
+                },
+                "analysis": {
+                    "keyword_analysis": keyword_analysis,
+                    "section_analysis": section_analysis,
+                    "metrics_analysis": metrics_analysis,
+                    "skills_analysis": skills_analysis,
+                },
+                "suggestions": [
+                    "The attached Job Description has no extractable text (e.g., scanned/image PDF) and no required skills are listed. Ask the placement admin to add Required Skills or a text-based JD."
+                ],
+            }
 
         # 2. Full-JD Contextual Relevance via TF-IDF Cosine Similarity (0-25 pts)
         full_jd = " ".join([jd_clean, " ".join(req_list), " ".join(pref_list)]).strip()
         raw_sim = _compute_jd_tfidf_similarity(raw_text, full_jd)
-        # Typical well-tailored resume-to-JD TF-IDF similarity is ~0.35-0.45+
         normalized_sim = min(1.0, raw_sim / 0.38) if raw_sim > 0 else 0.0
         jd_relevance_score = round(normalized_sim * 25.0, 1)
+
+        # 1. Required & Preferred Skill Alignment (0-35 pts)
+        if req_list:
+            matched_req, missing_req = _match_skill_list(student_skills, raw_text_lower, req_list)
+            matched_pref, missing_pref = _match_skill_list(student_skills, raw_text_lower, pref_list)
+            req_ratio = len(matched_req) / len(req_list)
+            pref_ratio = (len(matched_pref) / len(pref_list)) if pref_list else req_ratio
+            skill_alignment_score = round(req_ratio * 28.0 + pref_ratio * 7.0, 1)
+        else:
+            # JD text had no canonical tech skills (e.g., non-tech/certificate text): do NOT award free skill points
+            matched_req, missing_req, matched_pref = [], [], []
+            skill_alignment_score = round(normalized_sim * 18.0, 1)
 
         # 3. Google XYZ Impact Bullets (0-20 pts)
         xyz_count = metrics_analysis["xyz_bullets"]
@@ -266,11 +299,20 @@ def compute_ats_score(
         else:
             readability_score = 2.0
 
+        # Relevance Gate: if resume does not match the JD, scale down formatting/XYZ points
+        jd_fit_ratio = (skill_alignment_score / 35.0) * 0.6 + (jd_relevance_score / 25.0) * 0.4
+        gate = min(1.0, jd_fit_ratio / 0.25) if jd_fit_ratio < 0.25 else 1.0
+        gated_quality = (xyz_impact_score + structure_score + readability_score) * gate
+
         total_score = int(
-            min(100, round(skill_alignment_score + jd_relevance_score + xyz_impact_score + structure_score + readability_score))
+            min(100, round(skill_alignment_score + jd_relevance_score + gated_quality))
         )
 
         suggestions = []
+        if gate < 1.0:
+            suggestions.append(
+                "Very low overlap with the company's Job Description — check whether your resume matches this role's domain and required skills."
+            )
         if missing_req:
             suggestions.append(
                 f"Incorporate missing JD skills naturally into your experience/projects: {', '.join(missing_req[:5])}."

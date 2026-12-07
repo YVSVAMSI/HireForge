@@ -178,6 +178,7 @@ export default function AdminDashboard() {
         title: res.data.title,
         notified_count: res.data.notified_count ?? 0,
         jd_filename: res.data.jd_filename,
+        jd_warning: res.data.jd_warning,
       });
 
       // Reset form
@@ -291,21 +292,28 @@ export default function AdminDashboard() {
           )}
 
           {publishResult && (
-            <div className="mb-6 p-4 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-xl text-sm flex items-center justify-between">
-              <div>
-                <strong>Published:</strong> {publishResult.title} at {publishResult.company} —{" "}
-                <span className="font-bold">
-                  Notified {publishResult.notified_count} eligible student
-                  {publishResult.notified_count === 1 ? "" : "s"}
-                </span>
-                {publishResult.jd_filename ? ` (JD "${publishResult.jd_filename}" sent to students)` : ""}.
+            <div className="mb-6 p-4 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-xl text-sm space-y-2">
+              <div className="flex items-center justify-between">
+                <div>
+                  <strong>Published:</strong> {publishResult.title} at {publishResult.company} —{" "}
+                  <span className="font-bold">
+                    Notified {publishResult.notified_count} eligible student
+                    {publishResult.notified_count === 1 ? "" : "s"}
+                  </span>
+                  {publishResult.jd_filename ? ` (JD "${publishResult.jd_filename}" sent to students)` : ""}.
+                </div>
+                <button
+                  onClick={() => setPublishResult(null)}
+                  className="text-xs font-bold underline ml-4"
+                >
+                  Dismiss
+                </button>
               </div>
-              <button
-                onClick={() => setPublishResult(null)}
-                className="text-xs font-bold underline ml-4"
-              >
-                Dismiss
-              </button>
+              {publishResult.jd_warning && (
+                <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-amber-800 text-xs">
+                  ⚠️ {publishResult.jd_warning}
+                </div>
+              )}
             </div>
           )}
 

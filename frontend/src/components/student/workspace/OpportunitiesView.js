@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import client from "../../../api/client";
 import UploadResume from "../UploadResume";
 
@@ -14,8 +14,57 @@ export default function OpportunitiesView({
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [downloadingJd, setDownloadingJd] = useState(false);
+  const [jdPreviewUrl, setJdPreviewUrl] = useState(null);
+  const [jdPreviewType, setJdPreviewType] = useState("");
+  const [loadingJdPreview, setLoadingJdPreview] = useState(false);
   const [applyError, setApplyError] = useState("");
   const [filterMode, setFilterMode] = useState("all"); // "all" | "eligible"
+
+  useEffect(() => {
+    let active = true;
+    let createdUrl = null;
+
+    if (!selectedJob || !selectedJob.has_jd_file) {
+      setJdPreviewUrl(null);
+      setJdPreviewType("");
+      return;
+    }
+
+    const loadPreview = async () => {
+      setLoadingJdPreview(true);
+      try {
+        const res = await client.get(`/jobs/${selectedJob.id}/jd`, {
+          responseType: "blob",
+        });
+        if (!active) return;
+        const ctype =
+          res.headers["content-type"] ||
+          selectedJob.jd_content_type ||
+          "application/pdf";
+        const blob = new Blob([res.data], { type: ctype });
+        createdUrl = window.URL.createObjectURL(blob);
+        setJdPreviewUrl(createdUrl);
+        setJdPreviewType(ctype);
+      } catch (err) {
+        console.error("Failed to load JD file preview", err);
+        if (active) {
+          setJdPreviewUrl(null);
+          setJdPreviewType("");
+        }
+      } finally {
+        if (active) setLoadingJdPreview(false);
+      }
+    };
+
+    loadPreview();
+
+    return () => {
+      active = false;
+      if (createdUrl) {
+        window.URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [selectedJob]);
 
   const existingApp = selectedJob
     ? applications.find((a) => (a.job_id || a.jobId) === selectedJob.id)
@@ -29,7 +78,7 @@ export default function OpportunitiesView({
     if (!selectedJob) return;
     setDownloadingJd(true);
     try {
-      const res = await client.get(`/jobs/${selectedJob.id}/jd`, {
+      const res = await client.get(`/jobs/${selectedJob.id}/jd?download=1`, {
         responseType: "blob",
       });
       const contentDisposition = res.headers["content-disposition"] || "";
@@ -213,24 +262,72 @@ export default function OpportunitiesView({
                   <h3 className="text-sm font-bold tracking-widest text-neutral-400 uppercase">
                     Official Job Description (JD)
                   </h3>
-                  {(selectedJob.has_jd_file || officialJd) && (
-                    <button
-                      type="button"
-                      onClick={handleDownloadJd}
-                      disabled={downloadingJd}
-                      className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg border border-neutral-300 bg-neutral-50 hover:bg-neutral-100 text-xs font-bold text-neutral-800 transition-colors"
-                    >
-                      {downloadingJd
-                        ? "Downloading..."
-                        : selectedJob.jd_filename
-                        ? `↓ Download JD (${selectedJob.jd_filename})`
-                        : "↓ Download Official JD"}
-                    </button>
-                  )}
+                  <div className="flex flex-wrap gap-2">
+                    {jdPreviewUrl && (
+                      <a
+                        href={jdPreviewUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-xs font-bold text-blue-700 transition-colors"
+                      >
+                        ↗ Open JD in New Tab
+                      </a>
+                    )}
+                    {(selectedJob.has_jd_file || officialJd) && (
+                      <button
+                        type="button"
+                        onClick={handleDownloadJd}
+                        disabled={downloadingJd}
+                        className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg border border-neutral-300 bg-neutral-50 hover:bg-neutral-100 text-xs font-bold text-neutral-800 transition-colors"
+                      >
+                        {downloadingJd
+                          ? "Downloading..."
+                          : selectedJob.jd_filename
+                          ? `↓ Download JD (${selectedJob.jd_filename})`
+                          : "↓ Download Official JD"}
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="bg-neutral-50/70 border border-neutral-200 rounded-xl p-5 text-base text-neutral-700 leading-relaxed whitespace-pre-wrap">
-                  {officialJd || "No detailed job description provided."}
-                </div>
+
+                {selectedJob.has_jd_file && (
+                  <div className="mb-4">
+                    {loadingJdPreview ? (
+                      <div className="p-6 bg-neutral-50 border border-neutral-200 rounded-xl text-sm text-neutral-500">
+                        Loading attached JD document ({selectedJob.jd_filename})...
+                      </div>
+                    ) : jdPreviewUrl &&
+                      (jdPreviewType.includes("pdf") ||
+                        selectedJob.jd_filename?.toLowerCase().endsWith(".pdf")) ? (
+                      <div className="border border-neutral-200 rounded-xl overflow-hidden bg-neutral-100">
+                        <div className="px-4 py-2 bg-neutral-50 border-b border-neutral-200 text-xs font-semibold text-neutral-600 flex justify-between items-center">
+                          <span>Attached PDF: {selectedJob.jd_filename || "Job Description.pdf"}</span>
+                        </div>
+                        <iframe
+                          src={jdPreviewUrl}
+                          title="Official Company JD PDF"
+                          className="w-full h-[520px] bg-white"
+                        />
+                      </div>
+                    ) : (
+                      <div className="p-4 bg-blue-50/50 border border-blue-200 rounded-xl text-xs text-blue-900 font-medium">
+                        Attached JD File: <strong>{selectedJob.jd_filename}</strong> — click Download JD above to open.
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {officialJd ? (
+                  <div className="bg-neutral-50/70 border border-neutral-200 rounded-xl p-5 text-base text-neutral-700 leading-relaxed whitespace-pre-wrap">
+                    {officialJd}
+                  </div>
+                ) : (
+                  !selectedJob.has_jd_file && (
+                    <div className="bg-neutral-50/70 border border-neutral-200 rounded-xl p-5 text-base text-neutral-500">
+                      No detailed job description provided.
+                    </div>
+                  )
+                )}
               </div>
 
               <div>
