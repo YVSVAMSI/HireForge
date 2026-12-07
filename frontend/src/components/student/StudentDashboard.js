@@ -308,6 +308,7 @@ export default function StudentDashboard() {
         setAnswers({});
         setEvaluations({});
         setInterviewActive(true);
+        setActiveTab("interviews");
         showToast("Mock interview generated! Answer the questions below.", "success");
       }
     } catch (err) {
@@ -541,12 +542,34 @@ export default function StudentDashboard() {
         )}
 
         {activeTab === "preparation" && (
-          <PreparationView applications={applications} setActiveTab={setActiveTab} onStartInterview={(skill) => {
-             setInterviewQuestions([{id: "q1", question: "Explain a time you used " + skill + " to solve a complex problem.", skill: skill, type: "technical"}]);
-             setCurrentQuestionIdx(0);
-             setInterviewActive(true);
-             setActiveTab("interviews");
-          }} />
+          <PreparationView
+            applications={applications}
+            setActiveTab={setActiveTab}
+            onStartInterview={(skill) => {
+              setInterviewQuestions([{id: "q1", question: "Explain a time you used " + skill + " to solve a complex problem.", skill: skill, type: "technical"}]);
+              setCurrentQuestionIdx(0);
+              setInterviewActive(true);
+              setActiveTab("interviews");
+            }}
+            chatHistory={chatHistory}
+            chatMessage={chatMessage}
+            setChatMessage={setChatMessage}
+            chatLoading={chatLoading}
+            onSendChatMessage={handleSendChatMessage}
+            onLoadChatHistory={loadChatHistory}
+            chatEndRef={chatEndRef}
+            interviewRole={interviewRole}
+            setInterviewRole={setInterviewRole}
+            onGenerateMockInterview={handleStartMockInterview}
+            loading={loading}
+            roadmap={roadmap}
+            onToggleWeek={handleToggleWeek}
+            targetRole={targetRole}
+            setTargetRole={setTargetRole}
+            optimizing={optimizing}
+            optimizedResume={optimizedResume}
+            onOptimizeResume={handleOptimizeResume}
+          />
         )}
         
         {activeTab === "interviews" && (
@@ -636,15 +659,27 @@ export default function StudentDashboard() {
                         Prev
                       </button>
                     )}
-                    <button
-                      onClick={() => {
-                        setActiveTab("preparation");
-                        setInterviewActive(false);
-                      }}
-                      className="px-6 py-3 text-sm bg-neutral-900 text-white hover:bg-neutral-800 rounded-lg font-bold"
-                    >
-                      Finish
-                    </button>
+                    {currentQuestionIdx < interviewQuestions.length - 1 ? (
+                      <button
+                        onClick={() => setCurrentQuestionIdx(prev => Math.min(interviewQuestions.length - 1, prev + 1))}
+                        className="px-6 py-3 text-sm bg-neutral-900 text-white hover:bg-neutral-800 rounded-lg font-bold"
+                      >
+                        Next →
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => {
+                          if (Object.keys(evaluations).length > 0) {
+                            handleFinishInterview();
+                          }
+                          setActiveTab("preparation");
+                          setInterviewActive(false);
+                        }}
+                        className="px-6 py-3 text-sm bg-neutral-900 text-white hover:bg-neutral-800 rounded-lg font-bold"
+                      >
+                        Finish
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
