@@ -11,6 +11,7 @@ import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Onboarding from "./pages/Onboarding";
 import Profile from "./pages/Profile";
+import AdminDashboard from "./pages/AdminDashboard";
 
 const ProtectedRoute = ({ children, requireSetup = true }) => {
     const { user, loading } = useAuth();
@@ -19,11 +20,19 @@ const ProtectedRoute = ({ children, requireSetup = true }) => {
     if (loading) return null;
     if (!user) return <Navigate to="/login" replace />;
     
-    // If they need setup but haven't completed it, redirect to setup
-    if (requireSetup && user.profile_setup_completed === false) {
+    // If they need setup (students only) but haven't completed it, redirect to setup
+    if (requireSetup && user.role !== "admin" && user.profile_setup_completed === false) {
         return <Navigate to="/profile/setup" replace />;
     }
     
+    return children;
+};
+
+const AdminRoute = ({ children }) => {
+    const { user, loading } = useAuth();
+    if (loading) return null;
+    if (!user) return <Navigate to="/login" replace />;
+    if (user.role !== "admin") return <Navigate to="/workspace" replace />;
     return children;
 };
 
@@ -31,6 +40,7 @@ const SetupRoute = ({ children }) => {
     const { user, loading } = useAuth();
     if (loading) return null;
     if (!user) return <Navigate to="/login" replace />;
+    if (user.role === "admin") return <Navigate to="/admin" replace />;
     
     // If they already completed setup, redirect to home
     if (user.profile_setup_completed === true) {
@@ -45,6 +55,9 @@ const AuthRoute = ({ children }) => {
     if (loading) return null;
     
     if (user) {
+        if (user.role === "admin") {
+            return <Navigate to="/admin" replace />;
+        }
         if (user.profile_setup_completed === false) {
             return <Navigate to="/profile/setup" replace />;
         }
@@ -58,8 +71,8 @@ const HomeRoute = ({ children }) => {
     const { user, loading } = useAuth();
     if (loading) return null;
     
-    // If logged in but hasn't completed setup, they must setup
-    if (user && user.profile_setup_completed === false) {
+    // If logged in as student and hasn't completed setup, they must setup
+    if (user && user.role !== "admin" && user.profile_setup_completed === false) {
         return <Navigate to="/profile/setup" replace />;
     }
     
@@ -86,6 +99,7 @@ function AppContent() {
           
           <Route path="/workspace" element={<ProtectedRoute requireSetup={true}><Workspace /></ProtectedRoute>} />
           <Route path="/profile" element={<ProtectedRoute requireSetup={true}><Profile /></ProtectedRoute>} />
+          <Route path="/admin" element={<AdminRoute><AdminDashboard /></AdminRoute>} />
         </Routes>
       </main>
 

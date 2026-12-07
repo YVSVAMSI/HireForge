@@ -12,6 +12,11 @@ export default function Profile() {
         full_name: '',
         college: '',
         graduation_year: '',
+        branch: '',
+        cgpa: '',
+        tenth_pct: '',
+        twelfth_pct: '',
+        active_backlogs: 0,
         github_url: '',
         leetcode_url: '',
         portfolio_url: ''
@@ -25,6 +30,11 @@ export default function Profile() {
                 full_name: res.data?.name || user?.name || '',
                 college: res.data?.college || '',
                 graduation_year: res.data?.graduation_year || '',
+                branch: res.data?.branch || '',
+                cgpa: res.data?.cgpa ?? '',
+                tenth_pct: res.data?.tenth_pct ?? '',
+                twelfth_pct: res.data?.twelfth_pct ?? '',
+                active_backlogs: res.data?.active_backlogs ?? 0,
                 github_url: res.data?.github_url || '',
                 leetcode_url: res.data?.leetcode_url || '',
                 portfolio_url: res.data?.portfolio_url || ''
@@ -43,11 +53,18 @@ export default function Profile() {
     const handleSave = async () => {
         setLoading(true);
         try {
-            await client.post('/student/profile', formData);
+            await client.post('/student/profile', {
+                ...formData,
+                graduation_year: formData.graduation_year === '' ? null : Number(formData.graduation_year),
+                cgpa: formData.cgpa === '' ? null : Number(formData.cgpa),
+                tenth_pct: formData.tenth_pct === '' ? null : Number(formData.tenth_pct),
+                twelfth_pct: formData.twelfth_pct === '' ? null : Number(formData.twelfth_pct),
+                active_backlogs: formData.active_backlogs === '' ? 0 : Number(formData.active_backlogs),
+            });
             await fetchProfile();
             setIsEditing(false);
         } catch (err) {
-            alert("Failed to save profile updates.");
+            alert(err.response?.data?.detail?.[0]?.msg || "Failed to save profile updates.");
         } finally {
             setLoading(false);
         }
@@ -119,6 +136,52 @@ export default function Profile() {
                                     <input type="number" className="w-full border rounded-lg px-3 py-2" value={formData.graduation_year} onChange={e => setFormData({...formData, graduation_year: e.target.value})} />
                                 ) : (
                                     <div className="font-medium">{profile?.graduation_year || 'Not set'}</div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="bg-white border border-[#EAEAEA] rounded-2xl p-6 shadow-sm">
+                        <h2 className="text-xl font-medium mb-4">Academic Eligibility Profile</h2>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                            <div>
+                                <label className="block text-sm text-gray-500 mb-1">Branch</label>
+                                {isEditing ? (
+                                    <input type="text" placeholder="e.g. CSE" className="w-full border rounded-lg px-3 py-2" value={formData.branch} onChange={e => setFormData({...formData, branch: e.target.value})} />
+                                ) : (
+                                    <div className="font-medium">{profile?.branch || 'Not set'}</div>
+                                )}
+                            </div>
+                            <div>
+                                <label className="block text-sm text-gray-500 mb-1">CGPA (0–10)</label>
+                                {isEditing ? (
+                                    <input type="number" step="0.01" min="0" max="10" className="w-full border rounded-lg px-3 py-2" value={formData.cgpa} onChange={e => setFormData({...formData, cgpa: e.target.value})} />
+                                ) : (
+                                    <div className="font-medium">{profile?.cgpa != null ? profile.cgpa : 'Not set'}</div>
+                                )}
+                            </div>
+                            <div>
+                                <label className="block text-sm text-gray-500 mb-1">10th Percentage (%)</label>
+                                {isEditing ? (
+                                    <input type="number" step="0.1" min="0" max="100" className="w-full border rounded-lg px-3 py-2" value={formData.tenth_pct} onChange={e => setFormData({...formData, tenth_pct: e.target.value})} />
+                                ) : (
+                                    <div className="font-medium">{profile?.tenth_pct != null ? `${profile.tenth_pct}%` : 'Not set'}</div>
+                                )}
+                            </div>
+                            <div>
+                                <label className="block text-sm text-gray-500 mb-1">12th Percentage (%)</label>
+                                {isEditing ? (
+                                    <input type="number" step="0.1" min="0" max="100" className="w-full border rounded-lg px-3 py-2" value={formData.twelfth_pct} onChange={e => setFormData({...formData, twelfth_pct: e.target.value})} />
+                                ) : (
+                                    <div className="font-medium">{profile?.twelfth_pct != null ? `${profile.twelfth_pct}%` : 'Not set'}</div>
+                                )}
+                            </div>
+                            <div>
+                                <label className="block text-sm text-gray-500 mb-1">Active Backlogs</label>
+                                {isEditing ? (
+                                    <input type="number" min="0" className="w-full border rounded-lg px-3 py-2" value={formData.active_backlogs} onChange={e => setFormData({...formData, active_backlogs: e.target.value})} />
+                                ) : (
+                                    <div className="font-medium">{profile?.active_backlogs ?? 0}</div>
                                 )}
                             </div>
                         </div>

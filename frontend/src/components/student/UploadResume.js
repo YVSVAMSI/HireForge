@@ -5,7 +5,7 @@ import { C, FONT, btn, CyanAccentBar } from "../ui/DS";
 
 const TARGET_ROLES = ["Backend Engineer", "Frontend Developer", "Full Stack Developer", "Data Engineer", "ML Engineer", "Software Engineer"];
 
-export default function UploadResume({ onUploaded, onDataReceived, mode = "profile" }) {
+export default function UploadResume({ onUploaded, onDataReceived, mode = "profile", jobId = null }) {
   const [file, setFile] = useState(null);
   const [status, setStatus] = useState("idle"); // idle, processing, ready
   const [error, setError] = useState("");
@@ -38,6 +38,9 @@ export default function UploadResume({ onUploaded, onDataReceived, mode = "profi
     try {
       const formData = new FormData();
       formData.append("file", selectedFile);
+      if (mode === "analyze" && jobId) {
+        formData.append("job_id", jobId);
+      }
       
       const endpoint = mode === "analyze" ? "/analyze_resume" : "/upload_resume";
       const res = await client.post(endpoint, formData);

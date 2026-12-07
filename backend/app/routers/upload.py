@@ -8,9 +8,12 @@ from app.services.profile_parser import build_structured_profile
 from app.services.career_readiness import compute_from_student
 from app.services.rag.vector_store import index_student_documents
 from app.services.database import get_database
+from app.services.semantic_matcher import match_skills_semantic
+from app.models.schemas import StudentProfileUpdate
 from app.utils.storage import save_uploaded_file
 from app.config import UPLOAD_DIR
 from app.dependencies import get_current_user
+from bson import ObjectId
 from typing import Dict, Any, Optional
 from datetime import datetime
 import os
@@ -23,6 +26,7 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 async def analyze_resume(
     file: UploadFile = File(...),
     career_goal: Optional[str] = Form(None),
+    job_id: Optional[str] = Form(None),
     current_user: dict = Depends(get_current_user)
 ):
     """
@@ -65,6 +69,24 @@ async def analyze_resume(
     readiness = compute_from_student(resume_data)
     resume_data["career_readiness"] = readiness
 
+    job_match = None
+    if job_id:
+        db = await get_database()
+        try:
+            job_oid = ObjectId(job_id)
+        except Exception:
+            raise HTTPException(status_code=404, detail="Job not found")
+        job_doc = await db.database.job_profiles.find_one({"_id": job_oid})
+        if not job_doc:
+            raise HTTPException(status_code=404, detail="Job not found")
+        semantic_result = match_skills_semantic(student_skills, job_doc.get("required_skills", []))
+        job_match = {
+            **semantic_result,
+            "job_id": job_id,
+            "job_title": job_doc.get("title"),
+            "company": job_doc.get("company"),
+        }
+
     # Return analysis results directly — NO database writes, NO profile changes
     return JSONResponse(content={
         "filename": file.filename,
@@ -76,6 +98,7 @@ async def analyze_resume(
         "structured_profile": structured,
         "career_readiness": readiness,
         "career_goal": career_goal,
+        "job_match": job_match,
     })
 
 @router.post("/upload_resume")
@@ -176,19 +199,28 @@ async def get_my_profile(current_user: dict = Depends(get_current_user)):
     user_id = current_user["id"]
     
     profile = await db.database.student_profiles.find_one({"user_id": user_id})
+
+    academic_fields = {
+        "college": profile.get("college") if profile else None,
+        "graduation_year": profile.get("graduation_year") if profile else None,
+        "github_url": profile.get("github_url") if profile else None,
+        "leetcode_url": profile.get("leetcode_url") if profile else None,
+        "portfolio_url": profile.get("portfolio_url") if profile else None,
+        "cgpa": profile.get("cgpa") if profile else None,
+        "tenth_pct": profile.get("tenth_pct") if profile else None,
+        "twelfth_pct": profile.get("twelfth_pct") if profile else None,
+        "branch": profile.get("branch") if profile else None,
+        "active_backlogs": profile.get("active_backlogs", 0) if profile else 0,
+    }
     
     if not profile or "resume" not in profile:
-        return {"has_resume": False, "user": current_user}
+        return {"has_resume": False, "user": current_user, **academic_fields}
 
     resume = profile["resume"]
     return {
         "id": user_id,
-        "name": profile.get("full_name", current_user["name"]),
-        "college": profile.get("college"),
-        "graduation_year": profile.get("graduation_year"),
-        "github_url": profile.get("github_url"),
-        "leetcode_url": profile.get("leetcode_url"),
-        "portfolio_url": profile.get("portfolio_url"),
+        "name": profile.get("full_name") or current_user["name"],
+        **academic_fields,
         "has_resume": True,
         "extracted": resume.get("extracted", []),
         "canonical": resume.get("canonical", []),
@@ -205,25 +237,29 @@ async def get_my_profile(current_user: dict = Depends(get_current_user)):
 
 @router.post("/student/profile")
 async def update_my_profile(
-    data: dict,
+    data: StudentProfileUpdate,
     current_user: dict = Depends(get_current_user)
 ):
     db = await get_database()
     user_id = current_user["id"]
-    
+
+    payload = data.model_dump(exclude_unset=True)
+    if "branch" in payload and payload["branch"] is not None:
+        payload["branch"] = payload["branch"].strip() or None
+    if "active_backlogs" in payload and payload["active_backlogs"] is None:
+        payload["active_backlogs"] = 0
+
     update_data = {
-        "full_name": data.get("full_name"),
-        "college": data.get("college"),
-        "graduation_year": data.get("graduation_year"),
-        "github_url": data.get("github_url"),
-        "leetcode_url": data.get("leetcode_url"),
-        "portfolio_url": data.get("portfolio_url"),
+        **payload,
         "updated_at": datetime.utcnow()
     }
-    
+    set_on_insert = {"created_at": datetime.utcnow()}
+    if "active_backlogs" not in update_data:
+        set_on_insert["active_backlogs"] = 0
+
     await db.database.student_profiles.update_one(
         {"user_id": user_id},
-        {"$set": update_data, "$setOnInsert": {"created_at": datetime.utcnow()}},
+        {"$set": update_data, "$setOnInsert": set_on_insert},
         upsert=True
     )
     

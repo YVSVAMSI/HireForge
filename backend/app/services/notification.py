@@ -255,3 +255,80 @@ def get_notification_service():
     if _notification_service is None:
         _notification_service = TargetedNotificationService()
     return _notification_service
+
+
+def _resolve_db(db):
+    return db.database if hasattr(db, "database") else db
+
+
+async def create_notification(
+    db,
+    user_id: str,
+    notif_type: str,
+    title: str,
+    message: str,
+    metadata: Optional[Dict] = None,
+) -> Dict:
+    """Insert a persistent notification document into MongoDB."""
+    database = _resolve_db(db)
+    now = datetime.utcnow()
+    doc = {
+        "user_id": str(user_id),
+        "type": notif_type,
+        "title": title,
+        "message": message,
+        "metadata": metadata or {},
+        "read": False,
+        "created_at": now,
+    }
+    result = await database.notifications.insert_one(doc)
+    return {
+        "id": str(result.inserted_id),
+        "user_id": doc["user_id"],
+        "type": doc["type"],
+        "title": doc["title"],
+        "message": doc["message"],
+        "metadata": doc["metadata"],
+        "read": doc["read"],
+        "created_at": now.isoformat(),
+    }
+
+
+async def dispatch_job_notifications(db, job_doc: Dict) -> int:
+    """
+    Iterate over student_profiles and insert a 'new_eligible_drive' notification
+    ONLY for students who satisfy the job's eligibility_criteria.
+    """
+    from app.services.eligibility import evaluate_student_eligibility
+
+    database = _resolve_db(db)
+    job_id = str(job_doc.get("_id", ""))
+    company = job_doc.get("company", "Company")
+    title = job_doc.get("title", "Role")
+    deadline = job_doc.get("deadline")
+
+    notified_count = 0
+    async for student_profile in database.student_profiles.find():
+        user_id = student_profile.get("user_id")
+        if not user_id:
+            continue
+        elig = evaluate_student_eligibility(student_profile, job_doc)
+        if elig["eligible"]:
+            msg = f"You are eligible for {title} at {company}."
+            if deadline:
+                msg += f" Apply before {deadline}."
+            await create_notification(
+                database,
+                user_id=user_id,
+                notif_type="new_eligible_drive",
+                title=f"New Eligible Drive: {company} — {title}",
+                message=msg,
+                metadata={
+                    "job_id": job_id,
+                    "company": company,
+                    "title": title,
+                },
+            )
+            notified_count += 1
+
+    return notified_count

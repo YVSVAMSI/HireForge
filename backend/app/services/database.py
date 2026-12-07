@@ -60,7 +60,18 @@ class DatabaseService:
         """Initialize database with sample data"""
         try:
             # Create collections if they don't exist
-            collections = ["users", "student_profiles", "user_sessions", "students", "admins", "job_profiles", "companies", "analytics"]
+            collections = [
+                "users",
+                "student_profiles",
+                "user_sessions",
+                "students",
+                "admins",
+                "job_profiles",
+                "companies",
+                "analytics",
+                "notifications",
+                "applications",
+            ]
             
             for collection_name in collections:
                 if collection_name not in await self.database.list_collection_names():
@@ -71,6 +82,8 @@ class DatabaseService:
             await self.database.users.create_index("email", unique=True)
             await self.database.student_profiles.create_index("user_id", unique=True)
             await self.database.user_sessions.create_index("refresh_token_hash", unique=True)
+            await self.database.notifications.create_index([("user_id", 1), ("read", 1), ("created_at", -1)])
+            await self.database.applications.create_index([("user_id", 1), ("job_id", 1)], unique=True)
             
             # Initialize sample data
             await self.initialize_sample_data()

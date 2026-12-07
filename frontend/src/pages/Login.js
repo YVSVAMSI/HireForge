@@ -17,8 +17,12 @@ export default function Login() {
         setLoading(true);
         
         try {
-            await login(email, password);
-            navigate('/workspace');
+            const data = await login(email, password);
+            if (data?.user?.role === 'admin') {
+                navigate('/admin');
+            } else {
+                navigate('/workspace');
+            }
         } catch (err) {
             if (err.code === 'ECONNABORTED' || !err.response) {
                 setError('Server is waking up or unreachable. Please wait a few seconds and try again.');

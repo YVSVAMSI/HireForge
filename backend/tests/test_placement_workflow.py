@@ -1,0 +1,626 @@
+import io
+from copy import deepcopy
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+import docx
+import httpx
+import pytest
+from bson import ObjectId
+from pymongo.errors import DuplicateKeyError
+
+from app.main import app
+from app.services import database as db_module
+from app.services.eligibility import evaluate_student_eligibility
+from app.services.jwt_service import jwt_service
+from app.services.notification import dispatch_job_notifications
+from app.routers import admin as admin_router
+from app.routers import applications as applications_router
+from app.routers import career as career_router
+from app.routers import jobs as jobs_router
+from app.routers import notifications as notifications_router
+from app.routers import upload as upload_router
+from app import dependencies as deps_module
+
+
+class _InsertOneResult:
+    def __init__(self, inserted_id):
+        self.inserted_id = inserted_id
+
+
+class _UpdateResult:
+    def __init__(self, matched_count: int, modified_count: int):
+        self.matched_count = matched_count
+        self.modified_count = modified_count
+
+
+class _DeleteResult:
+    def __init__(self, deleted_count: int):
+        self.deleted_count = deleted_count
+
+
+def _match_filter(doc: Dict[str, Any], filt: Optional[Dict[str, Any]]) -> bool:
+    if not filt:
+        return True
+    for k, v in filt.items():
+        if doc.get(k) != v:
+            return False
+    return True
+
+
+class FakeAsyncCursor:
+    def __init__(self, docs: List[Dict[str, Any]]):
+        self._docs = list(docs)
+        self._idx = 0
+
+    def sort(self, key: str, direction: int):
+        reverse = direction == -1
+        self._docs.sort(
+            key=lambda d: (d.get(key) is not None, d.get(key) or datetime.min),
+            reverse=reverse,
+        )
+        return self
+
+    def __aiter__(self):
+        self._idx = 0
+        return self
+
+    async def __anext__(self):
+        if self._idx >= len(self._docs):
+            raise StopAsyncIteration
+        item = deepcopy(self._docs[self._idx])
+        self._idx += 1
+        return item
+
+
+class FakeAsyncCollection:
+    def __init__(self, unique_compound: Optional[List[str]] = None):
+        self.docs: List[Dict[str, Any]] = []
+        self.unique_compound = unique_compound
+
+    async def find_one(self, filt: Optional[Dict[str, Any]] = None, projection: Optional[Dict[str, Any]] = None):
+        for doc in self.docs:
+            if _match_filter(doc, filt):
+                return deepcopy(doc)
+        return None
+
+    def find(self, filt: Optional[Dict[str, Any]] = None, projection: Optional[Dict[str, Any]] = None):
+        matched = [deepcopy(d) for d in self.docs if _match_filter(d, filt)]
+        return FakeAsyncCursor(matched)
+
+    async def insert_one(self, doc: Dict[str, Any]):
+        new_doc = deepcopy(doc)
+        if "_id" not in new_doc:
+            new_doc["_id"] = ObjectId()
+        if self.unique_compound:
+            for existing in self.docs:
+                if all(existing.get(k) == new_doc.get(k) for k in self.unique_compound):
+                    raise DuplicateKeyError("Duplicate key error")
+        self.docs.append(new_doc)
+        return _InsertOneResult(new_doc["_id"])
+
+    async def update_one(self, filt: Dict[str, Any], update: Dict[str, Any], upsert: bool = False):
+        for idx, doc in enumerate(self.docs):
+            if _match_filter(doc, filt):
+                if "$set" in update:
+                    for k, v in update["$set"].items():
+                        doc[k] = deepcopy(v)
+                if "$unset" in update:
+                    for k in update["$unset"]:
+                        doc.pop(k, None)
+                self.docs[idx] = doc
+                return _UpdateResult(1, 1)
+
+        if upsert:
+            new_doc = deepcopy(filt)
+            if "$setOnInsert" in update:
+                for k, v in update["$setOnInsert"].items():
+                    new_doc[k] = deepcopy(v)
+            if "$set" in update:
+                for k, v in update["$set"].items():
+                    new_doc[k] = deepcopy(v)
+            if "_id" not in new_doc:
+                new_doc["_id"] = ObjectId()
+            self.docs.append(new_doc)
+            return _UpdateResult(0, 1)
+
+        return _UpdateResult(0, 0)
+
+    async def delete_one(self, filt: Dict[str, Any]):
+        for idx, doc in enumerate(self.docs):
+            if _match_filter(doc, filt):
+                self.docs.pop(idx)
+                return _DeleteResult(1)
+        return _DeleteResult(0)
+
+    async def delete_many(self, filt: Dict[str, Any]):
+        before = len(self.docs)
+        self.docs = [d for d in self.docs if not _match_filter(d, filt)]
+        return _DeleteResult(before - len(self.docs))
+
+    async def count_documents(self, filt: Optional[Dict[str, Any]] = None) -> int:
+        return sum(1 for d in self.docs if _match_filter(d, filt))
+
+
+class FakeDatabase:
+    def __init__(self):
+        self.users = FakeAsyncCollection()
+        self.student_profiles = FakeAsyncCollection()
+        self.job_profiles = FakeAsyncCollection()
+        self.notifications = FakeAsyncCollection()
+        self.applications = FakeAsyncCollection(unique_compound=["user_id", "job_id"])
+        self.analytics = FakeAsyncCollection()
+        self.companies = FakeAsyncCollection()
+        self.user_sessions = FakeAsyncCollection()
+
+
+class FakeDatabaseService:
+    def __init__(self):
+        self.database = FakeDatabase()
+
+
+@pytest.fixture
+def fake_db(monkeypatch, tmp_path):
+    service = FakeDatabaseService()
+
+    async def _get_db():
+        return service
+
+    monkeypatch.setattr(upload_router, "UPLOAD_DIR", str(tmp_path))
+    monkeypatch.setattr(admin_router, "UPLOAD_DIR", str(tmp_path))
+
+    for mod in (
+        db_module,
+        deps_module,
+        admin_router,
+        applications_router,
+        career_router,
+        jobs_router,
+        notifications_router,
+        upload_router,
+    ):
+        if hasattr(mod, "get_database"):
+            monkeypatch.setattr(mod, "get_database", _get_db)
+
+    return service
+
+
+def _make_docx_bytes(text: str) -> bytes:
+    document = docx.Document()
+    for line in text.split("\n"):
+        document.add_paragraph(line)
+    buf = io.BytesIO()
+    document.save(buf)
+    return buf.getvalue()
+
+
+def _auth_header(user_doc: Dict[str, Any]) -> Dict[str, str]:
+    token = jwt_service.create_access_token(
+        {"sub": str(user_doc["_id"]), "role": user_doc.get("role", "student")}
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+# ---------------------------------------------------------------------------
+# 1. Unit tests for eligibility evaluation service
+# ---------------------------------------------------------------------------
+
+def test_eligibility_passes_and_rejects_with_specific_reasons():
+    drive = {
+        "title": "SDE-1",
+        "company": "Acme Corp",
+        "eligibility_criteria": {
+            "min_cgpa": 9.0,
+            "min_tenth_pct": 60.0,
+            "min_twelfth_pct": 85.0,
+            "allowed_branches": ["CSE", "ISE"],
+            "max_backlogs": 0,
+        },
+    }
+
+    qualifying_student = {
+        "cgpa": 9.2,
+        "tenth_pct": 88.0,
+        "twelfth_pct": 91.0,
+        "branch": "cse",
+        "active_backlogs": 0,
+    }
+    res_pass = evaluate_student_eligibility(qualifying_student, drive)
+    assert res_pass["eligible"] is True
+    assert res_pass["reasons"] == []
+
+    fail_cgpa = {**qualifying_student, "cgpa": 8.4}
+    res_cgpa = evaluate_student_eligibility(fail_cgpa, drive)
+    assert res_cgpa["eligible"] is False
+    assert any("CGPA" in r for r in res_cgpa["reasons"])
+
+    fail_tenth = {**qualifying_student, "tenth_pct": 58.0}
+    res_tenth = evaluate_student_eligibility(fail_tenth, drive)
+    assert res_tenth["eligible"] is False
+    assert any("10th" in r for r in res_tenth["reasons"])
+
+    fail_twelfth = {**qualifying_student, "twelfth_pct": 80.0}
+    res_twelfth = evaluate_student_eligibility(fail_twelfth, drive)
+    assert res_twelfth["eligible"] is False
+    assert any("12th" in r for r in res_twelfth["reasons"])
+
+    missing_profile = {}
+    res_missing = evaluate_student_eligibility(missing_profile, drive)
+    assert res_missing["eligible"] is False
+    assert "Academic profile incomplete: CGPA required" in res_missing["reasons"]
+    assert "Academic profile incomplete: 10th percentage required" in res_missing["reasons"]
+    assert "Academic profile incomplete: 12th percentage required" in res_missing["reasons"]
+    assert "Academic profile incomplete: Branch required" in res_missing["reasons"]
+
+
+# ---------------------------------------------------------------------------
+# 2. Targeted notifications (eligible only)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_dispatch_job_notifications_targets_only_eligible_students(fake_db):
+    eligible_uid = str(ObjectId())
+    ineligible_uid = str(ObjectId())
+
+    await fake_db.database.student_profiles.insert_one({
+        "user_id": eligible_uid,
+        "cgpa": 9.1,
+        "tenth_pct": 85.0,
+        "twelfth_pct": 90.0,
+        "branch": "CSE",
+        "active_backlogs": 0,
+    })
+    await fake_db.database.student_profiles.insert_one({
+        "user_id": ineligible_uid,
+        "cgpa": 7.4,
+        "tenth_pct": 85.0,
+        "twelfth_pct": 90.0,
+        "branch": "CSE",
+        "active_backlogs": 0,
+    })
+
+    job_doc = {
+        "_id": ObjectId(),
+        "company": "Vertex AI",
+        "title": "ML Engineer",
+        "deadline": "2026-10-01",
+        "eligibility_criteria": {
+            "min_cgpa": 8.5,
+            "min_tenth_pct": 60.0,
+            "min_twelfth_pct": 85.0,
+        },
+    }
+
+    notified = await dispatch_job_notifications(fake_db, job_doc)
+    assert notified == 1
+
+    eligible_notifs = [n for n in fake_db.database.notifications.docs if n["user_id"] == eligible_uid]
+    ineligible_notifs = [n for n in fake_db.database.notifications.docs if n["user_id"] == ineligible_uid]
+
+    assert len(eligible_notifs) == 1
+    assert eligible_notifs[0]["type"] == "new_eligible_drive"
+    assert eligible_notifs[0]["read"] is False
+    assert len(ineligible_notifs) == 0
+
+
+# ---------------------------------------------------------------------------
+# 3. Tailored resume analysis with job_id (stateless w.r.t. student_profiles.resume)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_tailored_analyze_resume_with_job_id_does_not_overwrite_profile(fake_db):
+    student_id = ObjectId()
+    student_user = {
+        "_id": student_id,
+        "email": "student1@college.edu",
+        "name": "Alice",
+        "role": "student",
+        "profile_setup_completed": True,
+    }
+    fake_db.database.users.docs.append(student_user)
+
+    original_resume = {
+        "filename": "general_resume.pdf",
+        "ats": {"score": 72},
+        "canonical": [{"skill": "Python"}],
+    }
+    fake_db.database.student_profiles.docs.append({
+        "user_id": str(student_id),
+        "cgpa": 9.1,
+        "tenth_pct": 85.0,
+        "twelfth_pct": 90.0,
+        "branch": "CSE",
+        "active_backlogs": 0,
+        "resume": deepcopy(original_resume),
+    })
+
+    job_id = ObjectId()
+    fake_db.database.job_profiles.docs.append({
+        "_id": job_id,
+        "title": "Backend Engineer",
+        "company": "CloudScale",
+        "required_skills": ["Python", "Docker", "SQL"],
+        "eligibility_criteria": {"min_cgpa": 8.0},
+    })
+
+    docx_bytes = _make_docx_bytes(
+        "Alice\nSoftware Engineer\nExperience\nBuilt scalable APIs in Python, SQL, and Docker.\n"
+        "Education\nB.Tech CSE\nProjects\nCloudScale microservice deployment."
+    )
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post(
+            "/api/analyze_resume",
+            headers=_auth_header(student_user),
+            data={"job_id": str(job_id)},
+            files={
+                "file": (
+                    "tailored_cloudscale.docx",
+                    docx_bytes,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+        )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "ats" in body and isinstance(body["ats"]["score"], (int, float))
+    assert body["job_match"] is not None
+    assert body["job_match"]["job_id"] == str(job_id)
+    assert "match_score" in body["job_match"]
+    assert "Python" in body["job_match"]["matched_skills"]
+
+    # Stored general resume must remain untouched
+    stored_profile = fake_db.database.student_profiles.docs[0]
+    assert stored_profile["resume"] == original_resume
+
+
+# ---------------------------------------------------------------------------
+# 4. Applications API (403 ineligible, 409 duplicate, initial rounds persisted)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_applications_eligibility_gate_duplicate_check_and_rounds(fake_db):
+    elig_user = {
+        "_id": ObjectId(),
+        "email": "qual@college.edu",
+        "name": "Qualifying Student",
+        "role": "student",
+    }
+    inelig_user = {
+        "_id": ObjectId(),
+        "email": "low@college.edu",
+        "name": "Ineligible Student",
+        "role": "student",
+    }
+    fake_db.database.users.docs.extend([elig_user, inelig_user])
+
+    fake_db.database.student_profiles.docs.extend([
+        {
+            "user_id": str(elig_user["_id"]),
+            "cgpa": 9.3,
+            "tenth_pct": 88.0,
+            "twelfth_pct": 92.0,
+            "branch": "CSE",
+            "active_backlogs": 0,
+            "resume": {
+                "ats": {"score": 84},
+                "canonical": [{"skill": "Python"}, {"skill": "SQL"}],
+            },
+        },
+        {
+            "user_id": str(inelig_user["_id"]),
+            "cgpa": 7.0,
+            "tenth_pct": 55.0,
+            "twelfth_pct": 70.0,
+            "branch": "MECH",
+            "active_backlogs": 1,
+            "resume": {"ats": {"score": 70}, "canonical": [{"skill": "Python"}]},
+        },
+    ])
+
+    job_id = ObjectId()
+    fake_db.database.job_profiles.docs.append({
+        "_id": job_id,
+        "title": "Platform Engineer",
+        "company": "StripeX",
+        "required_skills": ["Python", "SQL", "Docker"],
+        "eligibility_criteria": {
+            "min_cgpa": 9.0,
+            "min_tenth_pct": 60.0,
+            "min_twelfth_pct": 85.0,
+            "allowed_branches": ["CSE", "ISE"],
+            "max_backlogs": 0,
+        },
+    })
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # Ineligible student blocked with 403
+        resp_403 = await client.post(
+            "/api/applications",
+            headers=_auth_header(inelig_user),
+            json={"job_id": str(job_id), "resume_mode": "general"},
+        )
+        assert resp_403.status_code == 403
+        assert len(resp_403.json()["detail"]["reasons"]) >= 3
+
+        # Eligible student succeeds
+        resp_200 = await client.post(
+            "/api/applications",
+            headers=_auth_header(elig_user),
+            json={"job_id": str(job_id), "resume_mode": "general"},
+        )
+        assert resp_200.status_code == 200
+        app_data = resp_200.json()
+        assert app_data["current_round"] == "Online Assessment"
+        assert app_data["status"] == "In Progress"
+        assert app_data["rounds"][0] == {"name": "Applied", "status": "cleared"}
+        assert app_data["rounds"][1] == {"name": "Online Assessment", "status": "pending"}
+
+        # Duplicate application blocked with 409
+        resp_409 = await client.post(
+            "/api/applications",
+            headers=_auth_header(elig_user),
+            json={"job_id": str(job_id), "resume_mode": "general"},
+        )
+        assert resp_409.status_code == 409
+
+        # GET /api/applications/me returns persisted application
+        me_resp = await client.get("/api/applications/me", headers=_auth_header(elig_user))
+        assert me_resp.status_code == 200
+        assert len(me_resp.json()) == 1
+        assert me_resp.json()[0]["company"] == "StripeX"
+
+
+# ---------------------------------------------------------------------------
+# 5. Admin RBAC, drive creation notifications & stage progression
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_admin_rbac_and_round_progression_notifications(fake_db):
+    admin_user = {
+        "_id": ObjectId(),
+        "email": "admin@college.edu",
+        "name": "Placement Admin",
+        "role": "admin",
+    }
+    student_a = {
+        "_id": ObjectId(),
+        "email": "top@college.edu",
+        "name": "Top Student",
+        "role": "student",
+    }
+    student_b = {
+        "_id": ObjectId(),
+        "email": "other@college.edu",
+        "name": "Other Student",
+        "role": "student",
+    }
+    fake_db.database.users.docs.extend([admin_user, student_a, student_b])
+
+    fake_db.database.student_profiles.docs.extend([
+        {
+            "user_id": str(student_a["_id"]),
+            "full_name": "Top Student",
+            "cgpa": 9.5,
+            "tenth_pct": 92.0,
+            "twelfth_pct": 94.0,
+            "branch": "CSE",
+            "active_backlogs": 0,
+            "resume": {
+                "ats": {"score": 88},
+                "canonical": [{"skill": "Python"}, {"skill": "React"}],
+            },
+        },
+        {
+            "user_id": str(student_b["_id"]),
+            "full_name": "Other Student",
+            "cgpa": 6.5,
+            "tenth_pct": 70.0,
+            "twelfth_pct": 72.0,
+            "branch": "CSE",
+            "active_backlogs": 0,
+        },
+    ])
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # Student gets 403 on admin endpoints
+        res_get = await client.get("/api/admin/jobs", headers=_auth_header(student_a))
+        assert res_get.status_code == 403
+        res_post = await client.post(
+            "/api/admin/jobs",
+            headers=_auth_header(student_a),
+            json={"title": "SDE", "company": "X"},
+        )
+        assert res_post.status_code == 403
+
+        # Admin publishes drive -> only student_a notified
+        drive_res = await client.post(
+            "/api/admin/jobs",
+            headers=_auth_header(admin_user),
+            json={
+                "title": "Full Stack Intern",
+                "company": "NovaTech",
+                "location": "Remote",
+                "required_skills": ["Python", "React"],
+                "eligibility_criteria": {
+                    "min_cgpa": 9.0,
+                    "min_tenth_pct": 60.0,
+                    "min_twelfth_pct": 85.0,
+                },
+            },
+        )
+        assert drive_res.status_code == 200
+        drive_body = drive_res.json()
+        assert drive_body["notified_count"] == 1
+        assert drive_body["eligible_student_count"] == 1
+        drive_id = drive_body["id"]
+
+        # Student A checks notifications (1 unread) and feed (eligible=True); Student B has 0 notifications and eligible=False
+        notif_a = (await client.get("/api/notifications", headers=_auth_header(student_a))).json()
+        assert notif_a["unread_count"] == 1
+        notif_b = (await client.get("/api/notifications", headers=_auth_header(student_b))).json()
+        assert notif_b["unread_count"] == 0
+
+        feed_b = (await client.get("/api/jobs/feed", headers=_auth_header(student_b))).json()
+        assert feed_b[0]["eligibility"]["eligible"] is False
+
+        # Student A applies
+        app_res = await client.post(
+            "/api/applications",
+            headers=_auth_header(student_a),
+            json={"job_id": drive_id, "resume_mode": "general"},
+        )
+        assert app_res.status_code == 200
+        app_id = app_res.json()["id"]
+
+        # Admin sees applicant in /api/admin/jobs/{job_id}/applicants
+        applicants_res = await client.get(
+            f"/api/admin/jobs/{drive_id}/applicants",
+            headers=_auth_header(admin_user),
+        )
+        assert applicants_res.status_code == 200
+        assert len(applicants_res.json()) == 1
+        assert applicants_res.json()[0]["cgpa"] == 9.5
+
+        # Admin clears Online Assessment -> advances to Technical Round 1
+        pass_res = await client.patch(
+            f"/api/admin/applications/{app_id}/stage",
+            headers=_auth_header(admin_user),
+            json={"action": "cleared", "feedback": "Strong coding score"},
+        )
+        assert pass_res.status_code == 200
+        assert pass_res.json()["current_round"] == "Technical Round 1"
+        assert pass_res.json()["status"] == "In Progress"
+
+        # Admin rejects on Technical Round 1
+        rej_res = await client.patch(
+            f"/api/admin/applications/{app_id}/stage",
+            headers=_auth_header(admin_user),
+            json={"action": "rejected", "feedback": "Needs deeper system design prep"},
+        )
+        assert rej_res.status_code == 200
+        assert rej_res.json()["status"] == "Rejected"
+        assert rej_res.json()["rejected_round"] == "Technical Round 1"
+        assert rej_res.json()["feedback"] == "Needs deeper system design prep"
+
+        # Student A now has 3 unread notifications (1 new_eligible_drive + 2 round_update)
+        notifs_after = (await client.get("/api/notifications", headers=_auth_header(student_a))).json()
+        assert notifs_after["unread_count"] == 3
+        round_updates = [n for n in notifs_after["notifications"] if n["type"] == "round_update"]
+        assert len(round_updates) == 2
+
+        # Mark one notification as read
+        first_notif_id = notifs_after["notifications"][0]["id"]
+        mark_res = await client.patch(
+            f"/api/notifications/{first_notif_id}/read",
+            headers=_auth_header(student_a),
+        )
+        assert mark_res.status_code == 200
+
+        # Dashboard notifications_count reflects 2 unread
+        dash_res = await client.get("/api/dashboard", headers=_auth_header(student_a))
+        assert dash_res.status_code == 200
+        assert dash_res.json()["notifications_count"] == 2

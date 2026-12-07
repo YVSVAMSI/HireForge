@@ -8,9 +8,14 @@ export default function Onboarding() {
     const navigate = useNavigate();
     const [step, setStep] = useState(1);
     
-    // Step 1: Personal Details
+    // Step 1: Personal & Academic Details
     const [college, setCollege] = useState('');
     const [graduationYear, setGraduationYear] = useState(new Date().getFullYear() + 1);
+    const [branch, setBranch] = useState('');
+    const [cgpa, setCgpa] = useState('');
+    const [tenthPct, setTenthPct] = useState('');
+    const [twelfthPct, setTwelfthPct] = useState('');
+    const [activeBacklogs, setActiveBacklogs] = useState('0');
     
     // Step 2: Online Profiles
     const [githubUrl, setGithubUrl] = useState('');
@@ -30,6 +35,22 @@ export default function Onboarding() {
                 setError("Please enter your college name.");
                 return;
             }
+            if (cgpa !== '' && (parseFloat(cgpa) < 0 || parseFloat(cgpa) > 10)) {
+                setError("CGPA must be between 0.0 and 10.0.");
+                return;
+            }
+            if (tenthPct !== '' && (parseFloat(tenthPct) < 0 || parseFloat(tenthPct) > 100)) {
+                setError("10th percentage must be between 0 and 100.");
+                return;
+            }
+            if (twelfthPct !== '' && (parseFloat(twelfthPct) < 0 || parseFloat(twelfthPct) > 100)) {
+                setError("12th percentage must be between 0 and 100.");
+                return;
+            }
+            if (activeBacklogs !== '' && parseInt(activeBacklogs, 10) < 0) {
+                setError("Active backlogs cannot be negative.");
+                return;
+            }
             setError('');
             setStep(2);
         } else if (step === 2) {
@@ -42,6 +63,11 @@ export default function Onboarding() {
                     full_name: user?.name,
                     college,
                     graduation_year: graduationYear,
+                    branch: branch || null,
+                    cgpa: cgpa !== '' ? parseFloat(cgpa) : null,
+                    tenth_pct: tenthPct !== '' ? parseFloat(tenthPct) : null,
+                    twelfth_pct: twelfthPct !== '' ? parseFloat(twelfthPct) : null,
+                    active_backlogs: activeBacklogs !== '' ? parseInt(activeBacklogs, 10) : 0,
                     github_url: githubUrl,
                     leetcode_url: leetcodeUrl,
                     portfolio_url: portfolioUrl
@@ -139,6 +165,79 @@ export default function Onboarding() {
                                         <option key={y} value={y}>{y}</option>
                                     ))}
                                 </select>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                    <label className="block text-sm font-medium mb-2">Branch / Department</label>
+                                    <input
+                                        type="text"
+                                        list="onboarding-branch-options"
+                                        value={branch}
+                                        onChange={(e) => setBranch(e.target.value)}
+                                        className="w-full px-4 py-3 rounded-xl border border-[#EAEAEA] focus:outline-none focus:border-black transition-colors"
+                                        placeholder="e.g. CSE, ISE, ECE"
+                                    />
+                                    <datalist id="onboarding-branch-options">
+                                        <option value="CSE" />
+                                        <option value="ISE" />
+                                        <option value="ECE" />
+                                        <option value="EEE" />
+                                        <option value="AI/ML" />
+                                        <option value="IT" />
+                                        <option value="MECH" />
+                                        <option value="CIVIL" />
+                                    </datalist>
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-medium mb-2">Current CGPA (0.0 – 10.0)</label>
+                                    <input
+                                        type="number"
+                                        step="0.01"
+                                        min="0"
+                                        max="10"
+                                        value={cgpa}
+                                        onChange={(e) => setCgpa(e.target.value)}
+                                        className="w-full px-4 py-3 rounded-xl border border-[#EAEAEA] focus:outline-none focus:border-black transition-colors"
+                                        placeholder="e.g. 8.75"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-medium mb-2">10th Percentage (%)</label>
+                                    <input
+                                        type="number"
+                                        step="0.1"
+                                        min="0"
+                                        max="100"
+                                        value={tenthPct}
+                                        onChange={(e) => setTenthPct(e.target.value)}
+                                        className="w-full px-4 py-3 rounded-xl border border-[#EAEAEA] focus:outline-none focus:border-black transition-colors"
+                                        placeholder="e.g. 92.5"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-medium mb-2">12th Percentage (%)</label>
+                                    <input
+                                        type="number"
+                                        step="0.1"
+                                        min="0"
+                                        max="100"
+                                        value={twelfthPct}
+                                        onChange={(e) => setTwelfthPct(e.target.value)}
+                                        className="w-full px-4 py-3 rounded-xl border border-[#EAEAEA] focus:outline-none focus:border-black transition-colors"
+                                        placeholder="e.g. 89.0"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-medium mb-2">Active Backlogs</label>
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        value={activeBacklogs}
+                                        onChange={(e) => setActiveBacklogs(e.target.value)}
+                                        className="w-full px-4 py-3 rounded-xl border border-[#EAEAEA] focus:outline-none focus:border-black transition-colors"
+                                        placeholder="0"
+                                    />
+                                </div>
                             </div>
                         </div>
 

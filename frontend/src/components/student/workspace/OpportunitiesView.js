@@ -2,111 +2,263 @@ import React, { useState } from "react";
 import client from "../../../api/client";
 import UploadResume from "../UploadResume";
 
-export default function OpportunitiesView({ jobs, applications, setApplications, setActiveTab }) {
+export default function OpportunitiesView({
+  jobs,
+  applications,
+  onApplicationSubmitted,
+  setActiveTab,
+}) {
   const [selectedJob, setSelectedJob] = useState(null);
   const [matchResult, setMatchResult] = useState(null);
   const [resumeMode, setResumeMode] = useState("general");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [applyError, setApplyError] = useState("");
+  const [filterMode, setFilterMode] = useState("all"); // "all" | "eligible"
 
-  // Determine if already applied
-  const existingApp = selectedJob ? applications.find(a => a.jobId === selectedJob.id) : null;
+  const existingApp = selectedJob
+    ? applications.find((a) => (a.job_id || a.jobId) === selectedJob.id)
+    : null;
+
+  const isEligible = selectedJob
+    ? selectedJob.eligibility?.eligible !== false
+    : true;
 
   const handleRunMatch = async (resumeDataToUse = null) => {
     if (!selectedJob) return;
+    setApplyError("");
     setIsAnalyzing(true);
     try {
       if (resumeMode === "general") {
         const res = await client.post(`/jobs/${selectedJob.id}/match`);
-        setMatchResult(res.data);
-      } else {
-        if (resumeDataToUse) {
-           const score = resumeDataToUse.ats?.score || 85;
-           const matched = resumeDataToUse.canonical?.map(s => s.skill).filter(s => selectedJob.required_skills.includes(s)) || [];
-           const missing = selectedJob.required_skills.filter(s => !matched.includes(s));
-           setMatchResult({
-             match_score: score,
-             matched_skills: matched,
-             missing_skills: missing
-           });
-        }
+        setMatchResult({
+          ats_score: res.data.ats_score_for_role ?? 0,
+          match_score: res.data.match_score ?? 0,
+          matched_skills: res.data.matched_skills || [],
+          missing_skills: res.data.missing_skills || [],
+          tailored_filename: null,
+        });
+      } else if (resumeDataToUse) {
+        const jobMatch = resumeDataToUse.job_match || {};
+        const atsScore = resumeDataToUse.ats?.score ?? 0;
+        const fallbackMatched =
+          resumeDataToUse.canonical
+            ?.map((s) => s.skill)
+            .filter((s) => selectedJob.required_skills?.includes(s)) || [];
+        const fallbackMissing = (selectedJob.required_skills || []).filter(
+          (s) => !fallbackMatched.includes(s)
+        );
+        setMatchResult({
+          ats_score: atsScore,
+          match_score:
+            jobMatch.match_score !== undefined
+              ? jobMatch.match_score
+              : fallbackMatched.length && selectedJob.required_skills?.length
+              ? Math.round(
+                  (fallbackMatched.length / selectedJob.required_skills.length) *
+                    100
+                )
+              : 0,
+          matched_skills: jobMatch.matched_skills || fallbackMatched,
+          missing_skills: jobMatch.missing_skills || fallbackMissing,
+          tailored_filename: resumeDataToUse.filename || null,
+        });
       }
     } catch (err) {
       console.error(err);
+      setApplyError(
+        err.response?.data?.detail || "Failed to analyze resume against this role."
+      );
     } finally {
       setIsAnalyzing(false);
     }
   };
 
-  const handleApply = () => {
-    const newApp = {
-      id: "app_" + Date.now(),
-      jobId: selectedJob.id,
-      company: selectedJob.company,
-      title: selectedJob.title,
-      dateApplied: new Date().toISOString().split('T')[0],
-      resumeUsed: resumeMode,
-      fitScore: Math.round(matchResult.match_score),
-      missingSkills: matchResult.missing_skills,
-      rounds: [
-        { name: "Applied", status: "cleared" },
-        { name: "Online Assessment", status: "pending" },
-        { name: "Technical Round 1", status: "upcoming" },
-        { name: "Technical Round 2", status: "upcoming" },
-        { name: "HR", status: "upcoming" },
-        { name: "Offer", status: "upcoming" }
-      ]
-    };
-    setApplications(prev => [...prev, newApp]);
-    setActiveTab("applications");
+  const handleApply = async () => {
+    if (!selectedJob || !isEligible || !matchResult) return;
+    setApplyError("");
+    setIsSubmitting(true);
+    try {
+      await client.post("/applications", {
+        job_id: selectedJob.id,
+        resume_mode: resumeMode,
+        ats_score: matchResult.ats_score,
+        match_score: matchResult.match_score,
+        matched_skills: matchResult.matched_skills,
+        missing_skills: matchResult.missing_skills,
+        tailored_filename: matchResult.tailored_filename,
+      });
+      if (onApplicationSubmitted) {
+        await onApplicationSubmitted();
+      }
+      setSelectedJob(null);
+      setMatchResult(null);
+      setActiveTab("applications");
+    } catch (err) {
+      const detail = err.response?.data?.detail;
+      if (detail && typeof detail === "object" && Array.isArray(detail.reasons)) {
+        setApplyError(`${detail.message || "Not eligible"}: ${detail.reasons.join("; ")}`);
+      } else if (typeof detail === "string") {
+        setApplyError(detail);
+      } else {
+        setApplyError("Failed to submit application.");
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
+  const filteredJobs =
+    filterMode === "eligible"
+      ? jobs.filter((j) => j.eligibility?.eligible !== false)
+      : jobs;
+
   if (selectedJob) {
+    const eligReasons = selectedJob.eligibility?.reasons || [];
+    const roundsList =
+      selectedJob.rounds && selectedJob.rounds.length > 0
+        ? selectedJob.rounds
+        : [
+            "Applied",
+            "Online Assessment",
+            "Technical Round 1",
+            "Technical Round 2",
+            "HR",
+            "Offer",
+          ];
+    const crit = selectedJob.eligibility_criteria || {};
+
     return (
       <div className="flex flex-col gap-5 w-full mt-4">
-        <button onClick={() => { setSelectedJob(null); setMatchResult(null); }} className="text-sm font-medium text-neutral-500 hover:text-neutral-900 w-max flex items-center gap-2 transition-colors">
+        <button
+          onClick={() => {
+            setSelectedJob(null);
+            setMatchResult(null);
+            setApplyError("");
+          }}
+          className="text-sm font-medium text-neutral-500 hover:text-neutral-900 w-max flex items-center gap-2 transition-colors"
+        >
           ← Back to Opportunities
         </button>
 
         <div className="bg-white border border-neutral-200 rounded-lg p-6 shadow-sm">
           <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-5 mb-8 border-b border-neutral-100 pb-8">
             <div>
-              <h2 className="text-3xl font-bold text-neutral-900 mb-2">{selectedJob.title}</h2>
-              <p className="text-lg text-neutral-600">{selectedJob.company}</p>
+              <h2 className="text-3xl font-bold text-neutral-900 mb-2">
+                {selectedJob.title}
+              </h2>
+              <p className="text-lg text-neutral-600">
+                {selectedJob.company}
+                {selectedJob.location ? ` · ${selectedJob.location}` : ""}
+                {selectedJob.salary_range ? ` · ${selectedJob.salary_range}` : ""}
+              </p>
             </div>
             <div className="flex flex-col items-end gap-2">
-              <span className="text-sm font-bold text-emerald-700 bg-emerald-50 px-4 py-2 rounded-lg border border-emerald-200">
-                ✓ Eligible
+              {isEligible ? (
+                <span className="text-sm font-bold text-emerald-700 bg-emerald-50 px-4 py-2 rounded-lg border border-emerald-200">
+                  ✓ Eligible
+                </span>
+              ) : (
+                <span className="text-sm font-bold text-rose-700 bg-rose-50 px-4 py-2 rounded-lg border border-rose-200">
+                  ✕ Not Eligible
+                </span>
+              )}
+              <span className="text-sm text-neutral-500">
+                Deadline: {selectedJob.deadline || "Open"}
               </span>
-              <span className="text-sm text-neutral-500">Deadline: {new Date(Date.now() + 7*86400000).toLocaleDateString()}</span>
             </div>
           </div>
+
+          {!isEligible && eligReasons.length > 0 && (
+            <div className="mb-8 p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-900 text-sm">
+              <div className="font-bold mb-1">
+                You are not eligible for this placement drive:
+              </div>
+              <ul className="list-disc pl-5 space-y-1">
+                {eligReasons.map((reason, idx) => (
+                  <li key={idx}>{reason}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-12">
             <div className="lg:col-span-2 flex flex-col gap-5">
               <div>
-                <h3 className="text-sm font-bold tracking-widest text-neutral-400 uppercase mb-4">Job Description</h3>
-                <p className="text-lg text-neutral-700 leading-relaxed whitespace-pre-wrap">{selectedJob.description}</p>
+                <h3 className="text-sm font-bold tracking-widest text-neutral-400 uppercase mb-4">
+                  Job Description
+                </h3>
+                <p className="text-lg text-neutral-700 leading-relaxed whitespace-pre-wrap">
+                  {selectedJob.description}
+                </p>
               </div>
-              
+
               <div>
-                <h3 className="text-sm font-bold tracking-widest text-neutral-400 uppercase mb-4">Required Skills</h3>
+                <h3 className="text-sm font-bold tracking-widest text-neutral-400 uppercase mb-4">
+                  Required Skills
+                </h3>
                 <div className="flex flex-wrap gap-2">
-                  {selectedJob.required_skills.map(s => (
-                    <span key={s} className="px-3 py-1.5 text-sm font-medium text-neutral-700 bg-neutral-100 rounded-md">
+                  {(selectedJob.required_skills || []).map((s) => (
+                    <span
+                      key={s}
+                      className="px-3 py-1.5 text-sm font-medium text-neutral-700 bg-neutral-100 rounded-md"
+                    >
                       {s}
                     </span>
                   ))}
                 </div>
               </div>
+
+              {Object.keys(crit).length > 0 && (
+                <div>
+                  <h3 className="text-sm font-bold tracking-widest text-neutral-400 uppercase mb-3">
+                    Eligibility Cutoffs
+                  </h3>
+                  <div className="flex flex-wrap gap-2 text-xs font-medium">
+                    {crit.min_cgpa != null && (
+                      <span className="px-3 py-1.5 bg-neutral-50 border border-neutral-200 rounded-md">
+                        Min CGPA: {crit.min_cgpa}
+                      </span>
+                    )}
+                    {crit.min_tenth_pct != null && (
+                      <span className="px-3 py-1.5 bg-neutral-50 border border-neutral-200 rounded-md">
+                        Min 10th: {crit.min_tenth_pct}%
+                      </span>
+                    )}
+                    {crit.min_twelfth_pct != null && (
+                      <span className="px-3 py-1.5 bg-neutral-50 border border-neutral-200 rounded-md">
+                        Min 12th: {crit.min_twelfth_pct}%
+                      </span>
+                    )}
+                    {crit.allowed_branches?.length > 0 && (
+                      <span className="px-3 py-1.5 bg-neutral-50 border border-neutral-200 rounded-md">
+                        Branches: {crit.allowed_branches.join(", ")}
+                      </span>
+                    )}
+                    {crit.max_backlogs != null && (
+                      <span className="px-3 py-1.5 bg-neutral-50 border border-neutral-200 rounded-md">
+                        Max Backlogs: {crit.max_backlogs}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="lg:col-span-1">
               <div className="bg-neutral-50 border border-neutral-200 rounded-lg p-5">
-                <h3 className="text-sm font-bold tracking-widest text-neutral-400 uppercase mb-4">Selection Process</h3>
+                <h3 className="text-sm font-bold tracking-widest text-neutral-400 uppercase mb-4">
+                  Selection Process
+                </h3>
                 <ul className="flex flex-col gap-4">
-                  {["Application Review", "Online Assessment", "Technical Round 1", "Technical Round 2", "HR Interview"].map((r, i) => (
-                    <li key={i} className="flex items-center gap-4 text-base text-neutral-700">
-                      <span className="w-8 h-8 rounded-full bg-white border border-neutral-300 flex items-center justify-center text-sm font-medium text-neutral-500">{i + 1}</span>
+                  {roundsList.map((r, i) => (
+                    <li
+                      key={i}
+                      className="flex items-center gap-4 text-base text-neutral-700"
+                    >
+                      <span className="w-8 h-8 rounded-full bg-white border border-neutral-300 flex items-center justify-center text-sm font-medium text-neutral-500">
+                        {i + 1}
+                      </span>
                       {r}
                     </li>
                   ))}
@@ -117,43 +269,97 @@ export default function OpportunitiesView({ jobs, applications, setApplications,
 
           {/* Application Area */}
           <div className="mt-12 pt-8 border-t border-neutral-100">
-            <h3 className="text-sm font-bold tracking-widest text-neutral-400 uppercase mb-6">Apply to this Role</h3>
-            
-            {existingApp ? (
+            <h3 className="text-sm font-bold tracking-widest text-neutral-400 uppercase mb-6">
+              Apply to this Role
+            </h3>
+
+            {applyError && (
+              <div className="mb-4 p-4 bg-rose-50 border border-rose-200 rounded-lg text-rose-800 text-sm font-medium">
+                {applyError}
+              </div>
+            )}
+
+            {existingApp || selectedJob.already_applied ? (
               <div className="p-5 bg-blue-50 border border-blue-200 rounded-lg text-blue-900">
                 You have already applied to this role. Check your Applications tab to track progress.
               </div>
             ) : !matchResult ? (
               <div className="flex flex-col gap-5">
-                <p className="text-base text-neutral-600">Select the resume you want to use for this application.</p>
-                
+                <p className="text-base text-neutral-600">
+                  Select the resume you want to use for this application.
+                </p>
+
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <label className={`p-5 rounded-lg border-2 flex items-start gap-4 cursor-pointer transition-all ${resumeMode === "general" ? "border-blue-500 bg-blue-50/30" : "border-neutral-200 hover:border-neutral-300"}`}>
-                    <input type="radio" checked={resumeMode === "general"} onChange={() => setResumeMode("general")} className="mt-1" />
+                  <label
+                    className={`p-5 rounded-lg border-2 flex items-start gap-4 cursor-pointer transition-all ${
+                      resumeMode === "general"
+                        ? "border-blue-500 bg-blue-50/30"
+                        : "border-neutral-200 hover:border-neutral-300"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      checked={resumeMode === "general"}
+                      onChange={() => {
+                        setResumeMode("general");
+                        setMatchResult(null);
+                      }}
+                      className="mt-1"
+                    />
                     <div>
-                      <div className="text-lg font-bold text-neutral-900">General Resume</div>
-                      <div className="text-sm text-neutral-500 mt-1">Use your primary profile resume</div>
+                      <div className="text-lg font-bold text-neutral-900">
+                        General Resume
+                      </div>
+                      <div className="text-sm text-neutral-500 mt-1">
+                        Use your primary profile resume
+                      </div>
                     </div>
                   </label>
 
-                  <div className={`p-5 rounded-lg border-2 flex flex-col gap-4 transition-all ${resumeMode === "specific" ? "border-blue-500 bg-blue-50/30" : "border-neutral-200 hover:border-neutral-300"}`}>
+                  <div
+                    className={`p-5 rounded-lg border-2 flex flex-col gap-4 transition-all ${
+                      resumeMode === "specific"
+                        ? "border-blue-500 bg-blue-50/30"
+                        : "border-neutral-200 hover:border-neutral-300"
+                    }`}
+                  >
                     <label className="flex items-start gap-4 cursor-pointer">
-                      <input type="radio" checked={resumeMode === "specific"} onChange={() => setResumeMode("specific")} className="mt-1" />
+                      <input
+                        type="radio"
+                        checked={resumeMode === "specific"}
+                        onChange={() => {
+                          setResumeMode("specific");
+                          setMatchResult(null);
+                        }}
+                        className="mt-1"
+                      />
                       <div>
-                        <div className="text-lg font-bold text-neutral-900">Specific Resume</div>
-                        <div className="text-sm text-neutral-500 mt-1">Upload a tailored resume</div>
+                        <div className="text-lg font-bold text-neutral-900">
+                          Specific Resume
+                        </div>
+                        <div className="text-sm text-neutral-500 mt-1">
+                          Upload a tailored resume for ATS + semantic role check
+                        </div>
                       </div>
                     </label>
                     {resumeMode === "specific" && (
-                      <div className="ml-8 pt-2">
-                        <UploadResume mode="analyze" onDataReceived={handleRunMatch} />
+                      <div className="ml-2 pt-2">
+                        <UploadResume
+                          mode="analyze"
+                          jobId={selectedJob.id}
+                          onDataReceived={handleRunMatch}
+                        />
                       </div>
                     )}
                   </div>
                 </div>
 
                 {resumeMode === "general" && (
-                  <button onClick={() => handleRunMatch()} disabled={isAnalyzing} className="px-8 py-4 bg-neutral-900 text-white rounded-lg font-medium hover:bg-neutral-800 transition-colors w-max text-lg disabled:opacity-50">
+                  <button
+                    onClick={() => handleRunMatch()}
+                    disabled={isAnalyzing}
+                    className="px-8 py-4 bg-neutral-900 text-white rounded-lg font-medium hover:bg-neutral-800 transition-colors w-max text-lg disabled:opacity-50"
+                  >
                     {isAnalyzing ? "Analyzing Fit..." : "Check Resume Fit →"}
                   </button>
                 )}
@@ -161,32 +367,91 @@ export default function OpportunitiesView({ jobs, applications, setApplications,
             ) : (
               <div className="flex flex-col gap-5">
                 <div className="flex flex-col md:flex-row gap-5 items-start">
-                  <div className="p-6 bg-neutral-50 border border-neutral-200 rounded-lg text-center shrink-0 min-w-[200px]">
-                    <div className="text-sm font-bold tracking-widest text-neutral-500 uppercase mb-2">Resume Fit</div>
-                    <div className="text-5xl font-light text-neutral-900">{Math.round(matchResult.match_score)}%</div>
+                  <div className="grid grid-cols-2 gap-3 shrink-0 w-full md:w-auto">
+                    <div className="p-5 bg-neutral-50 border border-neutral-200 rounded-lg text-center min-w-[155px]">
+                      <div className="text-xs font-bold tracking-widest text-neutral-500 uppercase mb-2">
+                        {resumeMode === "specific" ? "Tailored ATS Score" : "ATS Score"}
+                      </div>
+                      <div className="text-4xl font-light text-neutral-900">
+                        {Math.round(matchResult.ats_score ?? 0)}
+                        <span className="text-lg text-neutral-400">/100</span>
+                      </div>
+                    </div>
+                    <div className="p-5 bg-neutral-50 border border-neutral-200 rounded-lg text-center min-w-[155px]">
+                      <div className="text-xs font-bold tracking-widest text-neutral-500 uppercase mb-2">
+                        Semantic Role Match
+                      </div>
+                      <div className="text-4xl font-light text-[#008080]">
+                        {Math.round(matchResult.match_score ?? 0)}%
+                      </div>
+                    </div>
                   </div>
-                  
-                  <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-5">
+
+                  <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-5 w-full">
                     <div>
-                      <h4 className="text-sm font-bold text-neutral-900 mb-3 border-b border-neutral-100 pb-2">Matching Skills</h4>
+                      <h4 className="text-sm font-bold text-neutral-900 mb-3 border-b border-neutral-100 pb-2">
+                        Matching Skills
+                      </h4>
                       <ul className="space-y-2">
-                        {matchResult.matched_skills?.map(s => <li key={s} className="text-base text-emerald-700 flex items-center gap-2"><span className="text-emerald-500">✓</span> {s}</li>)}
-                        {!matchResult.matched_skills?.length && <li className="text-sm text-neutral-500">None</li>}
+                        {matchResult.matched_skills?.map((s) => (
+                          <li
+                            key={s}
+                            className="text-base text-emerald-700 flex items-center gap-2"
+                          >
+                            <span className="text-emerald-500">✓</span> {s}
+                          </li>
+                        ))}
+                        {!matchResult.matched_skills?.length && (
+                          <li className="text-sm text-neutral-500">None</li>
+                        )}
                       </ul>
                     </div>
                     <div>
-                      <h4 className="text-sm font-bold text-neutral-900 mb-3 border-b border-neutral-100 pb-2">Missing Skills</h4>
+                      <h4 className="text-sm font-bold text-neutral-900 mb-3 border-b border-neutral-100 pb-2">
+                        Missing Skills
+                      </h4>
                       <ul className="space-y-2">
-                        {matchResult.missing_skills?.map(s => <li key={s} className="text-base text-rose-700 flex items-center gap-2"><span className="text-rose-500">✕</span> {s}</li>)}
-                        {!matchResult.missing_skills?.length && <li className="text-sm text-neutral-500">None</li>}
+                        {matchResult.missing_skills?.map((s) => (
+                          <li
+                            key={s}
+                            className="text-base text-rose-700 flex items-center gap-2"
+                          >
+                            <span className="text-rose-500">✕</span> {s}
+                          </li>
+                        ))}
+                        {!matchResult.missing_skills?.length && (
+                          <li className="text-sm text-neutral-500">None</li>
+                        )}
                       </ul>
                     </div>
                   </div>
                 </div>
-                
-                <button onClick={handleApply} className="w-full py-4 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors text-lg text-center">
-                  Submit Application
-                </button>
+
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setMatchResult(null)}
+                    className="px-6 py-4 border border-neutral-200 text-neutral-700 rounded-lg font-medium hover:bg-neutral-50 transition-colors text-base"
+                  >
+                    Re-check Resume
+                  </button>
+                  <button
+                    onClick={handleApply}
+                    disabled={!isEligible || isSubmitting}
+                    title={
+                      !isEligible
+                        ? `Not eligible: ${eligReasons.join("; ")}`
+                        : "Submit application"
+                    }
+                    className="flex-1 py-4 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors text-lg text-center disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {!isEligible
+                      ? "Ineligible — Application Blocked"
+                      : isSubmitting
+                      ? "Submitting Application..."
+                      : "Submit Application"}
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -197,42 +462,113 @@ export default function OpportunitiesView({ jobs, applications, setApplications,
 
   return (
     <div className="flex flex-col gap-5 w-full mt-4">
-      <div className="flex justify-between items-end mb-4">
+      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-end gap-4 mb-2">
         <div>
-          <h2 className="text-lg font-bold text-neutral-900">College Opportunities</h2>
-          <p className="text-base text-neutral-600 mt-1">Jobs and internships posted by your placement cell.</p>
+          <h2 className="text-lg font-bold text-neutral-900">
+            College Opportunities
+          </h2>
+          <p className="text-base text-neutral-600 mt-1">
+            Jobs and internships posted by your placement cell.
+          </p>
+        </div>
+
+        <div className="inline-flex rounded-xl border border-neutral-200 bg-white p-1 self-start">
+          <button
+            type="button"
+            onClick={() => setFilterMode("all")}
+            className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+              filterMode === "all"
+                ? "bg-neutral-900 text-white"
+                : "text-neutral-600 hover:text-neutral-900"
+            }`}
+          >
+            All Drives ({jobs.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilterMode("eligible")}
+            className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+              filterMode === "eligible"
+                ? "bg-emerald-600 text-white"
+                : "text-neutral-600 hover:text-neutral-900"
+            }`}
+          >
+            Eligible for Me (
+            {jobs.filter((j) => j.eligibility?.eligible !== false).length})
+          </button>
         </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {jobs.map(job => (
-          <div 
-            key={job.id} 
-            onClick={() => setSelectedJob(job)}
-            className="bg-white border border-neutral-200 rounded-xl p-6 hover:-translate-y-1 hover:shadow-lg hover:border-blue-300 transition-all cursor-pointer group flex flex-col h-full min-h-[220px]"
-          >
-            <div className="flex justify-between items-start mb-4">
-              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded border border-emerald-200 uppercase tracking-wide">Eligible</span>
-              <span className="text-xs font-semibold text-neutral-400">Sep 5, 2026</span>
+        {filteredJobs.map((job) => {
+          const cardEligible = job.eligibility?.eligible !== false;
+          const cardReasons = job.eligibility?.reasons || [];
+          const isApplied =
+            job.already_applied ||
+            applications.some((a) => (a.job_id || a.jobId) === job.id);
+
+          return (
+            <div
+              key={job.id}
+              onClick={() => setSelectedJob(job)}
+              className="bg-white border border-neutral-200 rounded-xl p-6 hover:-translate-y-1 hover:shadow-lg hover:border-blue-300 transition-all cursor-pointer group flex flex-col h-full min-h-[220px]"
+            >
+              <div className="flex justify-between items-start mb-4 gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  {cardEligible ? (
+                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded border border-emerald-200 uppercase tracking-wide">
+                      ✓ Eligible
+                    </span>
+                  ) : (
+                    <span
+                      title={cardReasons.join(" | ")}
+                      className="text-[10px] font-bold text-rose-700 bg-rose-50 px-2.5 py-1 rounded border border-rose-200 uppercase tracking-wide"
+                    >
+                      ✕ Not Eligible
+                    </span>
+                  )}
+                  {isApplied && (
+                    <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2.5 py-1 rounded border border-blue-200 uppercase tracking-wide">
+                      Applied
+                    </span>
+                  )}
+                </div>
+                <span className="text-xs font-semibold text-neutral-400">
+                  {job.deadline || "Open"}
+                </span>
+              </div>
+
+              <div className="flex-1 text-left">
+                <h3 className="text-lg font-bold text-neutral-900 leading-tight mb-2 group-hover:text-blue-700 transition-colors">
+                  {job.title}
+                </h3>
+                <p className="text-sm font-medium text-neutral-600 mb-1">
+                  {job.company}
+                </p>
+                <p className="text-xs text-neutral-500">{job.location}</p>
+                {!cardEligible && cardReasons.length > 0 && (
+                  <p className="text-xs text-rose-600 mt-2 line-clamp-2">
+                    {cardReasons[0]}
+                  </p>
+                )}
+              </div>
+
+              <div className="mt-6 pt-4 border-t border-neutral-100 flex items-center justify-between">
+                <span className="text-xs font-bold text-neutral-400 uppercase tracking-wider">
+                  View Details
+                </span>
+                <span className="w-8 h-8 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center group-hover:bg-blue-600 group-hover:text-white transition-colors">
+                  →
+                </span>
+              </div>
             </div>
-            
-            <div className="flex-1 text-left">
-              <h3 className="text-lg font-bold text-neutral-900 leading-tight mb-2 group-hover:text-blue-700 transition-colors">{job.title}</h3>
-              <p className="text-sm font-medium text-neutral-600 mb-1">{job.company}</p>
-              <p className="text-xs text-neutral-500">{job.location}</p>
-            </div>
-            
-            <div className="mt-6 pt-4 border-t border-neutral-100 flex items-center justify-between">
-              <span className="text-xs font-bold text-neutral-400 uppercase tracking-wider">View Details</span>
-              <span className="w-8 h-8 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center group-hover:bg-blue-600 group-hover:text-white transition-colors">
-                →
-              </span>
-            </div>
-          </div>
-        ))}
-        {jobs.length === 0 && (
-          <div className="py-12 text-center text-neutral-500 bg-white border border-neutral-200 rounded-lg">
-            No opportunities available right now.
+          );
+        })}
+        {filteredJobs.length === 0 && (
+          <div className="md:col-span-2 py-12 text-center text-neutral-500 bg-white border border-neutral-200 rounded-lg">
+            {filterMode === "eligible"
+              ? "No drives currently match your academic eligibility criteria. Update your academic profile or check All Drives."
+              : "No opportunities available right now."}
           </div>
         )}
       </div>

@@ -42,3 +42,13 @@ async def get_current_user(
         "role": user.get("role", "student"),
         "profile_setup_completed": user.get("profile_setup_completed", False)
     }
+
+
+async def require_admin(current_user: dict = Depends(get_current_user)):
+    """Ensure the authenticated user has admin privileges."""
+    if current_user.get("role") != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin privileges required",
+        )
+    return current_user

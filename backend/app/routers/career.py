@@ -28,6 +28,8 @@ async def get_career_dashboard(current_user: dict = Depends(get_current_user)):
     async for doc in db.database.analytics.find({"type": "skill_gap_analysis", "user_id": user_id}):
         job_analyses.append(doc.get("analysis", {}))
 
+    notifications_count = await db.database.notifications.count_documents({"user_id": user_id, "read": False})
+
     return {
         "name": profile.get("full_name", current_user["name"]),
         "email": current_user["email"],
@@ -40,7 +42,7 @@ async def get_career_dashboard(current_user: dict = Depends(get_current_user)):
         "learning_progress": resume.get("learning_progress", {"completion_pct": 0}),
         "interview_stats": resume.get("interview_stats", {"average_score": 0, "sessions_completed": 0}),
         "job_analyses": job_analyses[:5],
-        "notifications_count": 0
+        "notifications_count": notifications_count
     }
 
 @router.post("/assistant/chat")
