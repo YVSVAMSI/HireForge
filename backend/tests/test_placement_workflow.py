@@ -16,11 +16,15 @@ from app.services.jwt_service import jwt_service
 from app.services.notification import dispatch_job_notifications
 from app.routers import admin as admin_router
 from app.routers import applications as applications_router
+from app.routers import auth as auth_router
 from app.routers import career as career_router
+from app.routers import integrations as integrations_router
 from app.routers import jobs as jobs_router
+from app.routers import learning as learning_router
 from app.routers import notifications as notifications_router
 from app.routers import preparation as preparation_router
 from app.routers import upload as upload_router
+from app.services import auth as auth_service
 from app.services.rag import assistant as assistant_service
 from app import dependencies as deps_module
 
@@ -189,17 +193,22 @@ def fake_db(monkeypatch, tmp_path):
 
     monkeypatch.setattr(upload_router, "UPLOAD_DIR", str(tmp_path))
     monkeypatch.setattr(admin_router, "UPLOAD_DIR", str(tmp_path))
+    monkeypatch.setattr(db_module.db_service, "database", service.database)
 
     for mod in (
         db_module,
         deps_module,
         admin_router,
         applications_router,
+        auth_router,
         career_router,
+        integrations_router,
         jobs_router,
+        learning_router,
         notifications_router,
         preparation_router,
         upload_router,
+        auth_service,
         assistant_service,
     ):
         if hasattr(mod, "get_database"):
