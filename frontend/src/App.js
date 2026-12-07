@@ -4,8 +4,8 @@ import { AuthProvider, useAuth } from "./context/AuthContext";
 import Navigation from "./components/Navigation";
 import Footer from "./components/Footer";
 import Home from "./pages/Home";
-import Features from "./pages/Features";
-import Docs from "./pages/Docs";
+import GuidesAndFeatures from "./pages/GuidesAndFeatures";
+import Preparation from "./pages/Preparation";
 import Workspace from "./pages/Workspace";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
@@ -88,8 +88,9 @@ function AppContent() {
         <Routes>
           <Route path="/" element={<HomeRoute><Home /></HomeRoute>} />
           
-          <Route path="/features" element={<Features />} />
-          <Route path="/docs" element={<Docs />} />
+          <Route path="/guides" element={<GuidesAndFeatures />} />
+          <Route path="/features" element={<Navigate to="/guides" replace />} />
+          <Route path="/docs" element={<Navigate to="/guides" replace />} />
           
           <Route path="/login" element={<AuthRoute><Login /></AuthRoute>} />
           <Route path="/register" element={<AuthRoute><Register /></AuthRoute>} />
@@ -97,6 +98,7 @@ function AppContent() {
           <Route path="/profile/setup" element={<SetupRoute><Onboarding /></SetupRoute>} />
           <Route path="/onboarding" element={<Navigate to="/profile/setup" replace />} />
           
+          <Route path="/preparation" element={<ProtectedRoute requireSetup={true}><Preparation /></ProtectedRoute>} />
           <Route path="/workspace" element={<ProtectedRoute requireSetup={true}><Workspace /></ProtectedRoute>} />
           <Route path="/profile" element={<ProtectedRoute requireSetup={true}><Profile /></ProtectedRoute>} />
           <Route path="/admin" element={<AdminRoute><AdminDashboard /></AdminRoute>} />

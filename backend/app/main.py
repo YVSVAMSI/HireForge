@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from app.routers import upload, jobs, career, integrations, interview, learning, auth, notifications, admin, applications
+from app.routers import upload, jobs, career, integrations, learning, auth, notifications, admin, applications, preparation
 from app.services.database import db_service
 from app.services.seed_data import seed_database
 import asyncio
@@ -24,8 +24,8 @@ app.include_router(upload.router, prefix="/api", tags=["Student"])
 app.include_router(jobs.router, prefix="/api/jobs", tags=["Jobs & Analytics"])
 app.include_router(career.router, prefix="/api", tags=["Career Dashboard"])
 app.include_router(integrations.router, prefix="/api", tags=["Integrations"])
-app.include_router(interview.router, prefix="/api/interview", tags=["Mock Interview"])
 app.include_router(learning.router, prefix="/api", tags=["Learning & Optimization"])
+app.include_router(preparation.router, prefix="/api", tags=["Job Preparation"])
 app.include_router(notifications.router, prefix="/api", tags=["Notifications"])
 app.include_router(applications.router, prefix="/api", tags=["Applications"])
 app.include_router(admin.router, prefix="/api/admin", tags=["Placement Admin"])

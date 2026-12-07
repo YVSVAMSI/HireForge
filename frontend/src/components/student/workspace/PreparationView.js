@@ -1,437 +1,658 @@
-import React, { useMemo, useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
+import { useSearchParams, useNavigate } from "react-router-dom";
+import client from "../../../api/client";
 
-export default function PreparationView({
-  applications,
-  setActiveTab,
-  onStartInterview,
-  // AI Career Assistant
-  chatHistory,
-  chatMessage,
-  setChatMessage,
-  chatLoading,
-  onSendChatMessage,
-  onLoadChatHistory,
-  chatEndRef,
-  // Mock Interview
-  interviewRole,
-  setInterviewRole,
-  onGenerateMockInterview,
-  loading,
-  // Learning Roadmap
-  roadmap,
-  onToggleWeek,
-  // Resume Optimizer
-  targetRole,
-  setTargetRole,
-  optimizing,
-  optimizedResume,
-  onOptimizeResume,
-}) {
-  const [prepTool, setPrepTool] = useState("assistant"); // "assistant" | "interview" | "roadmap" | "optimizer"
+function FormattedMessage({ content }) {
+  const parts = String(content || "").split(/(```[\s\S]*?```)/g);
+  return (
+    <div className="space-y-2 text-sm leading-relaxed">
+      {parts.map((part, idx) => {
+        if (part.startsWith("```") && part.endsWith("```")) {
+          const inner = part.slice(3, -3).replace(/^[a-zA-Z0-9_-]+\n/, "");
+          return (
+            <pre
+              key={idx}
+              className="bg-neutral-900 text-neutral-100 rounded-lg p-3 overflow-x-auto text-xs font-mono"
+            >
+              <code>{inner}</code>
+            </pre>
+          );
+        }
+        const lines = part.split("\n");
+        return (
+          <div key={idx} className="space-y-1">
+            {lines.map((line, lIdx) => {
+              if (!line.trim()) return <div key={lIdx} className="h-1" />;
+              const segments = line.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
+              return (
+                <p key={lIdx} className="whitespace-pre-wrap">
+                  {segments.map((seg, sIdx) => {
+                    if (seg.startsWith("`") && seg.endsWith("`")) {
+                      return (
+                        <code
+                          key={sIdx}
+                          className="bg-neutral-200/70 text-neutral-900 px-1.5 py-0.5 rounded text-xs font-mono"
+                        >
+                          {seg.slice(1, -1)}
+                        </code>
+                      );
+                    }
+                    if (seg.startsWith("**") && seg.endsWith("**")) {
+                      return (
+                        <strong key={sIdx} className="font-semibold">
+                          {seg.slice(2, -2)}
+                        </strong>
+                      );
+                    }
+                    return <React.Fragment key={sIdx}>{seg}</React.Fragment>;
+                  })}
+                </p>
+              );
+            })}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export default function PreparationView({ initialJobId = null }) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+
+  const [eligibleJobs, setEligibleJobs] = useState([]);
+  const [selectedJobId, setSelectedJobId] = useState(
+    initialJobId || searchParams.get("jobId") || ""
+  );
+  const [contextData, setContextData] = useState(null);
+  const [loadingJobs, setLoadingJobs] = useState(true);
+  const [loadingContext, setLoadingContext] = useState(false);
+  const [contextError, setContextError] = useState("");
+
+  const [activeSection, setActiveSection] = useState("chat"); // "chat" | "roadmap" | "overview"
+  const [messages, setMessages] = useState([]);
+  const [chatInput, setChatInput] = useState("");
+  const [sending, setSending] = useState(false);
+  const [chatError, setChatError] = useState("");
+  const [togglingTopic, setTogglingTopic] = useState(null);
+  const chatEndRef = useRef(null);
 
   useEffect(() => {
-    if (onLoadChatHistory) {
-      onLoadChatHistory();
+    const paramJobId = initialJobId || searchParams.get("jobId");
+    if (paramJobId && paramJobId !== selectedJobId) {
+      setSelectedJobId(paramJobId);
     }
+  }, [initialJobId, searchParams]);
+
+  useEffect(() => {
+    const fetchEligible = async () => {
+      setLoadingJobs(true);
+      try {
+        const res = await client.get("/placements/eligible");
+        const list = res.data || [];
+        setEligibleJobs(list);
+        if (list.length > 0) {
+          const urlJobId = initialJobId || searchParams.get("jobId");
+          const match = urlJobId && list.find((j) => j.id === urlJobId);
+          setSelectedJobId(match ? match.id : list[0].id);
+        }
+      } catch (err) {
+        console.error("Failed to fetch eligible placements:", err);
+        setContextError("Could not load your eligible placements.");
+      } finally {
+        setLoadingJobs(false);
+      }
+    };
+    fetchEligible();
   }, []);
 
-  const upcomingRound = useMemo(() => {
-    for (const app of applications) {
-      if (app.status === "Rejected" || app.rounds?.some((r) => r.status === "rejected")) continue;
-      const pending = app.rounds?.find((r) => r.status === "pending");
-      if (pending) {
-        return { company: app.company, title: app.title, round: pending.name };
-      }
+  useEffect(() => {
+    if (!selectedJobId) {
+      setContextData(null);
+      setMessages([]);
+      return;
     }
-    return null;
-  }, [applications]);
+
+    const fetchContext = async () => {
+      setLoadingContext(true);
+      setContextError("");
+      setChatError("");
+      try {
+        const res = await client.get(`/preparation/${selectedJobId}/context`);
+        setContextData(res.data);
+        setMessages(res.data.messages || []);
+      } catch (err) {
+        const detail = err.response?.data?.detail;
+        setContextError(
+          typeof detail === "string"
+            ? detail
+            : detail?.message || "Failed to load preparation workspace for this role."
+        );
+        setContextData(null);
+      } finally {
+        setLoadingContext(false);
+      }
+    };
+    fetchContext();
+  }, [selectedJobId]);
 
   useEffect(() => {
-    if (upcomingRound?.title && !targetRole) {
-      setTargetRole(upcomingRound.title);
+    if (chatEndRef.current) {
+      chatEndRef.current.scrollIntoView({ behavior: "smooth" });
     }
-  }, [upcomingRound]);
+  }, [messages, sending]);
 
-  // Aggregate missing skills across active applications
-  const missingSkillStats = useMemo(() => {
-    const stats = {};
-    applications.forEach((app) => {
-      if (app.status === "Rejected" || app.rounds?.some((r) => r.status === "rejected")) return;
+  const handleJobChange = (newJobId) => {
+    setSelectedJobId(newJobId);
+    if (searchParams.has("jobId")) {
+      setSearchParams({ jobId: newJobId });
+    }
+  };
 
-      (app.missingSkills || app.missing_skills || []).forEach((skill) => {
-        if (!stats[skill]) {
-          stats[skill] = { count: 0, companies: [] };
-        }
-        stats[skill].count += 1;
-        if (!stats[skill].companies.includes(app.company)) {
-          stats[skill].companies.push(app.company);
-        }
+  const sendMessage = async (textToSend) => {
+    const trimmed = (textToSend ?? chatInput).trim();
+    if (!trimmed || !selectedJobId || sending) return;
+
+    setChatError("");
+    setSending(true);
+    setChatInput("");
+
+    // Optimistic user bubble
+    const optimisticMsg = {
+      role: "user",
+      content: trimmed,
+      timestamp: new Date().toISOString(),
+    };
+    setMessages((prev) => [...prev, optimisticMsg]);
+
+    try {
+      const res = await client.post(`/preparation/${selectedJobId}/chat`, {
+        message: trimmed,
       });
-    });
+      setMessages(res.data.messages || []);
+    } catch (err) {
+      // Remove optimistic message on failure and show the real Gemini error
+      setMessages((prev) => prev.slice(0, -1));
+      setChatInput(trimmed);
+      const detail = err.response?.data?.detail;
+      setChatError(
+        typeof detail === "string"
+          ? detail
+          : "Gemini AI Mentor failed to respond. Check your GEMINI_API_KEY configuration."
+      );
+    } finally {
+      setSending(false);
+    }
+  };
 
-    return Object.entries(stats)
-      .map(([skill, data]) => ({ skill, ...data }))
-      .sort((a, b) => b.count - a.count);
-  }, [applications]);
+  const handleClearChat = async () => {
+    if (!selectedJobId) return;
+    try {
+      await client.delete(`/preparation/${selectedJobId}/chat`);
+      setMessages([]);
+      setChatError("");
+    } catch (err) {
+      setChatError("Could not clear chat history.");
+    }
+  };
 
-  const QUICK_PROMPTS = [
-    upcomingRound
-      ? `How should I prepare for ${upcomingRound.company} ${upcomingRound.round}?`
-      : "How can I improve my ATS score?",
-    "What skills should I focus on next?",
-    "Create a 4-week placement prep plan",
-    "Give me 3 technical interview questions for my profile",
-  ];
+  const handleToggleTopic = async (topicId, currentCompleted) => {
+    if (!selectedJobId) return;
+    setTogglingTopic(topicId);
+    try {
+      const res = await client.patch(`/preparation/${selectedJobId}/progress`, {
+        topic_id: topicId,
+        completed: !currentCompleted,
+      });
+      setContextData((prev) =>
+        prev
+          ? {
+              ...prev,
+              roadmap: res.data.roadmap,
+              progress: res.data.progress,
+            }
+          : prev
+      );
+    } catch (err) {
+      console.error("Failed to update topic progress:", err);
+    } finally {
+      setTogglingTopic(null);
+    }
+  };
 
-  const weeks = roadmap?.weeks || roadmap?.plan || [];
+  if (loadingJobs) {
+    return (
+      <div className="bg-white border border-neutral-200 rounded-xl p-10 text-center text-sm text-neutral-500 mt-4">
+        Loading your eligible placements...
+      </div>
+    );
+  }
 
-  return (
-    <div className="flex flex-col gap-6 w-full mt-4">
-      {/* Header + Upcoming Round Context */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white border border-neutral-200 rounded-xl p-5 shadow-sm">
-        <div>
-          <h2 className="text-lg font-bold text-neutral-900">
-            Preparation & AI Career Co-Pilot
-          </h2>
-          <p className="text-sm text-neutral-600 mt-1">
-            {upcomingRound
-              ? `Preparing for ${upcomingRound.company} (${upcomingRound.title}) — ${upcomingRound.round}.`
-              : "Practice mock interviews, chat with the AI Career Assistant, and follow your personalized roadmap."}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {[
-            { id: "assistant", label: "AI Career Assistant" },
-            { id: "interview", label: "Mock Interview" },
-            { id: "roadmap", label: "Learning Roadmap" },
-            { id: "optimizer", label: "Resume Optimizer" },
-          ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setPrepTool(t.id)}
-              className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors ${
-                prepTool === t.id
-                  ? "bg-neutral-900 text-white"
-                  : "bg-neutral-100 text-neutral-700 hover:bg-neutral-200"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
+  if (eligibleJobs.length === 0) {
+    return (
+      <div className="bg-white border border-neutral-200 rounded-xl p-10 text-center space-y-4 mt-4">
+        <h3 className="text-lg font-bold text-neutral-900">
+          No Eligible Placement Drives Available Yet
+        </h3>
+        <p className="text-sm text-neutral-600 max-w-md mx-auto">
+          Make sure your academic eligibility profile (CGPA, 10th %, 12th %, Branch, Backlogs) is updated, or wait for your placement admin to publish a drive you qualify for.
+        </p>
+        <div className="flex justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => navigate("/profile")}
+            className="px-5 py-2.5 rounded-xl bg-neutral-900 text-white text-sm font-semibold hover:bg-neutral-800"
+          >
+            Update Academic Profile
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate("/workspace")}
+            className="px-5 py-2.5 rounded-xl border border-neutral-200 text-sm font-semibold hover:bg-neutral-50"
+          >
+            View All Drives
+          </button>
         </div>
       </div>
+    );
+  }
 
-      {/* 1. AI Career Assistant */}
-      {prepTool === "assistant" && (
-        <div className="bg-white border border-neutral-200 rounded-xl p-6 shadow-sm flex flex-col gap-4">
-          <div className="flex flex-wrap justify-between items-center gap-2 border-b border-neutral-100 pb-3">
-            <div>
-              <h3 className="text-base font-bold text-neutral-900">
-                AI Career Assistant
-              </h3>
-              <p className="text-xs text-neutral-500">
-                Ask about your resume, ATS score, interview strategy, or missing skills.
-              </p>
-            </div>
+  const job = contextData?.job;
+  const missingSkills = contextData?.missing_skills || [];
+  const matchingSkills = contextData?.matching_skills || [];
+  const roadmap = contextData?.roadmap || [];
+  const progress = contextData?.progress || {
+    completed_count: 0,
+    total_count: 0,
+    completion_pct: 0,
+  };
+  const nextRound =
+    (job?.rounds || []).find((r) => !["applied", "offer"].includes(r.toLowerCase())) ||
+    "Technical Interview";
+
+  const starterPrompts = job
+    ? [
+        missingSkills.length > 0
+          ? `Explain ${missingSkills[0]} with a practical example for ${job.company}`
+          : `Give me a challenging technical question for ${job.title} at ${job.company}`,
+        `How should I prepare for ${job.company}'s ${nextRound}?`,
+        `Give me a coding exercise aligned with ${job.title} and give hints first`,
+        `What are the most important SQL / CS concepts for this JD?`,
+      ]
+    : [];
+
+  return (
+    <div className="flex flex-col gap-5 w-full mt-4">
+      {/* Top Bar: Role Switcher & Progress */}
+      <div className="bg-white border border-neutral-200 rounded-xl p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-1 flex-1">
+          <div className="text-[11px] font-bold uppercase tracking-widest text-[#008080]">
+            Target Eligible Placement
           </div>
-
-          <div className="flex flex-wrap gap-2">
-            {QUICK_PROMPTS.map((qp) => (
-              <button
-                key={qp}
-                type="button"
-                onClick={() => {
-                  setChatMessage(qp);
-                }}
-                className="text-xs px-3 py-1.5 rounded-full border border-neutral-200 bg-neutral-50 hover:border-neutral-400 text-neutral-700 transition-colors"
-              >
-                {qp}
-              </button>
-            ))}
-          </div>
-
-          <div className="border border-neutral-200 rounded-xl bg-neutral-50/50 p-4 h-80 overflow-y-auto space-y-3">
-            {(!chatHistory || chatHistory.length === 0) ? (
-              <div className="h-full flex flex-col items-center justify-center text-center text-neutral-500 text-sm px-6">
-                <div className="font-semibold text-neutral-700 mb-1">
-                  Start a conversation with your Career Co-Pilot
-                </div>
-                <p className="text-xs max-w-md">
-                  Click one of the prompts above or type your own question below to get personalized guidance based on your resume and target drives.
-                </p>
-              </div>
-            ) : (
-              chatHistory.map((msg, idx) => (
-                <div
-                  key={idx}
-                  className={`flex flex-col ${
-                    msg.role === "user" ? "items-end" : "items-start"
-                  }`}
-                >
-                  <div
-                    className={`max-w-[85%] rounded-xl px-4 py-3 text-sm whitespace-pre-wrap ${
-                      msg.role === "user"
-                        ? "bg-neutral-900 text-white"
-                        : "bg-white border border-neutral-200 text-neutral-800"
-                    }`}
-                  >
-                    {msg.content}
-                  </div>
-                  {msg.suggestions?.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 mt-2">
-                      {msg.suggestions.map((sug, sIdx) => (
-                        <button
-                          key={sIdx}
-                          type="button"
-                          onClick={() => setChatMessage(sug)}
-                          className="text-[11px] px-2.5 py-1 rounded-full bg-[#E6FAFA] text-[#008080] font-medium hover:opacity-80"
-                        >
-                          {sug}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))
-            )}
-            {chatLoading && (
-              <div className="text-xs text-neutral-500 italic">
-                Assistant is thinking...
-              </div>
-            )}
-            <div ref={chatEndRef} />
-          </div>
-
-          <form onSubmit={onSendChatMessage} className="flex gap-2">
-            <input
-              type="text"
-              value={chatMessage}
-              onChange={(e) => setChatMessage(e.target.value)}
-              placeholder="Ask anything about your resume, JD fit, or upcoming interview..."
-              className="flex-1 px-4 py-3 rounded-xl border border-neutral-200 text-sm focus:outline-none focus:border-neutral-900"
-            />
-            <button
-              type="submit"
-              disabled={chatLoading || !chatMessage.trim()}
-              className="px-6 py-3 rounded-xl bg-neutral-900 text-white text-sm font-bold hover:bg-neutral-800 disabled:opacity-50"
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+            <select
+              value={selectedJobId}
+              onChange={(e) => handleJobChange(e.target.value)}
+              className="px-3.5 py-2 rounded-xl border border-neutral-300 bg-neutral-50 font-bold text-neutral-900 text-sm focus:outline-none focus:border-black"
             >
-              {chatLoading ? "Sending..." : "Send"}
-            </button>
-          </form>
-        </div>
-      )}
-
-      {/* 2. Mock Interview Simulator */}
-      {prepTool === "interview" && (
-        <div className="bg-white border border-neutral-200 rounded-xl p-6 shadow-sm space-y-5">
-          <div>
-            <h3 className="text-base font-bold text-neutral-900">
-              AI Mock Interview Practice
-            </h3>
-            <p className="text-xs text-neutral-500 mt-1">
-              Generate a tailored 5-question interview session based on your resume skills and target role, with automated scoring and feedback.
-            </p>
-          </div>
-
-          <div className="flex flex-col sm:flex-row gap-3">
-            <input
-              type="text"
-              value={interviewRole}
-              onChange={(e) => setInterviewRole(e.target.value)}
-              placeholder="Target Role (e.g. Software Engineer)"
-              className="flex-1 px-4 py-2.5 rounded-xl border border-neutral-200 text-sm"
-            />
-            <button
-              type="button"
-              disabled={loading}
-              onClick={onGenerateMockInterview}
-              className="px-6 py-2.5 rounded-xl bg-neutral-900 text-white text-sm font-bold hover:bg-neutral-800 disabled:opacity-50"
-            >
-              {loading ? "Generating..." : "Start 5-Question Mock Interview →"}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* 3. Personalized Learning Roadmap */}
-      {prepTool === "roadmap" && (
-        <div className="bg-white border border-neutral-200 rounded-xl p-6 shadow-sm space-y-4">
-          <div className="flex justify-between items-center">
-            <div>
-              <h3 className="text-base font-bold text-neutral-900">
-                Personalized Learning Roadmap
-              </h3>
-              <p className="text-xs text-neutral-500 mt-1">
-                Weekly skill-building plan generated from your resume gaps.
-              </p>
-            </div>
-            {roadmap?.completion_pct !== undefined && (
-              <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#E6FAFA] text-[#008080]">
-                {roadmap.completion_pct}% Completed
+              {eligibleJobs.map((ej) => (
+                <option key={ej.id} value={ej.id}>
+                  {ej.company} — {ej.title}
+                </option>
+              ))}
+            </select>
+            {job && (
+              <span className="text-xs text-neutral-500">
+                Rounds: {(job.rounds || []).join(" → ")}
               </span>
             )}
           </div>
+        </div>
 
-          {weeks.length === 0 ? (
-            <div className="text-sm text-neutral-500 py-6 text-center bg-neutral-50 rounded-xl">
-              Upload your primary resume or match a job to generate your weekly learning roadmap.
+        <div className="flex items-center gap-4">
+          <div className="text-right">
+            <div className="text-[11px] font-bold uppercase text-neutral-400">
+              Roadmap Progress
             </div>
-          ) : (
-            <div className="space-y-3">
-              {weeks.map((wk, idx) => {
-                const weekNum = wk.week || idx + 1;
-                return (
-                  <div
-                    key={weekNum}
-                    className="p-4 rounded-xl border border-neutral-200 bg-neutral-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  >
-                    <div>
-                      <div className="text-sm font-bold text-neutral-900">
-                        Week {weekNum}: {(wk.skills || []).join(", ") || wk.focus || "Skill Building"}
-                      </div>
-                      {wk.objectives?.length > 0 && (
-                        <ul className="text-xs text-neutral-600 mt-1 list-disc pl-4 space-y-0.5">
-                          {wk.objectives.map((g, gi) => (
-                            <li key={gi}>{g}</li>
-                          ))}
-                        </ul>
-                      )}
-                      {wk.mini_project && (
-                        <div className="text-xs text-neutral-700 mt-1">
-                          <strong>Mini-project:</strong> {wk.mini_project}
-                        </div>
-                      )}
-                      {wk.resources?.length > 0 && (
-                        <div className="text-[11px] text-neutral-500 mt-1">
-                          Resources: {wk.resources.map((r) => r.title).join(" · ")}
-                        </div>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onToggleWeek(weekNum, true)}
-                      className="shrink-0 px-3.5 py-1.5 rounded-lg border border-neutral-300 bg-white hover:bg-emerald-50 hover:border-emerald-300 text-xs font-bold text-neutral-700"
-                    >
-                      Mark Week Complete ✓
-                    </button>
-                  </div>
-                );
-              })}
+            <div className="text-sm font-bold text-neutral-900">
+              {progress.completed_count} / {progress.total_count} topics ({progress.completion_pct}%)
             </div>
-          )}
+          </div>
+          <div className="flex gap-1.5 bg-neutral-100 p-1 rounded-xl">
+            {[
+              { id: "chat", label: "AI Mentor Chat" },
+              { id: "roadmap", label: "Roadmap" },
+              { id: "overview", label: "Job & Gaps" },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveSection(tab.id)}
+                className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors ${
+                  activeSection === tab.id
+                    ? "bg-neutral-900 text-white"
+                    : "text-neutral-600 hover:text-neutral-900"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {contextError && (
+        <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-sm font-medium">
+          {contextError}
         </div>
       )}
 
-      {/* 4. Resume Optimizer */}
-      {prepTool === "optimizer" && (
-        <div className="bg-white border border-neutral-200 rounded-xl p-6 shadow-sm space-y-4">
-          <div>
-            <h3 className="text-base font-bold text-neutral-900">
-              AI Resume Optimizer
-            </h3>
-            <p className="text-xs text-neutral-500 mt-1">
-              Get Google-style bullet rewrites and optimization suggestions for a target role.
-            </p>
-          </div>
-          <div className="flex flex-col sm:flex-row gap-3">
-            <input
-              type="text"
-              value={targetRole}
-              onChange={(e) => setTargetRole(e.target.value)}
-              placeholder="Target Role (e.g. Backend Engineer)"
-              className="flex-1 px-4 py-2.5 rounded-xl border border-neutral-200 text-sm"
-            />
-            <button
-              type="button"
-              disabled={optimizing}
-              onClick={onOptimizeResume}
-              className="px-6 py-2.5 rounded-xl bg-neutral-900 text-white text-sm font-bold hover:bg-neutral-800 disabled:opacity-50"
-            >
-              {optimizing ? "Optimizing..." : "Optimize Resume →"}
-            </button>
-          </div>
-
-          {optimizedResume && (
-            <div className="bg-neutral-50 border border-neutral-200 rounded-xl p-4 space-y-3 text-sm">
-              {optimizedResume.sections?.map((sec, i) => (
-                <div key={i} className="bg-white border border-neutral-200 rounded-lg p-3 space-y-2">
-                  <div className="text-xs font-bold uppercase text-neutral-600">
-                    {sec.section}
-                  </div>
-                  <div className="text-xs text-neutral-800 whitespace-pre-wrap">
-                    {sec.optimized}
-                  </div>
-                  {sec.improvements?.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {sec.improvements.map((imp, idx) => (
-                        <span key={idx} className="text-[10px] px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold">
-                          ✓ {imp}
-                        </span>
-                      ))}
-                    </div>
+      {loadingContext ? (
+        <div className="bg-white border border-neutral-200 rounded-xl p-10 text-center text-sm text-neutral-500">
+          Loading preparation context...
+        </div>
+      ) : (
+        contextData && (
+          <>
+            {/* Compact Skill Gap Strip */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="bg-white border border-neutral-200 rounded-xl p-4">
+                <div className="text-xs font-bold uppercase text-emerald-700 mb-2">
+                  Matching Skills ({matchingSkills.length})
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {matchingSkills.length > 0 ? (
+                    matchingSkills.map((s) => (
+                      <span
+                        key={s}
+                        className="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-medium"
+                      >
+                        ✓ {s}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-xs text-neutral-500">
+                      No matching required skills detected yet.
+                    </span>
                   )}
                 </div>
-              ))}
-              {optimizedResume.tips?.length > 0 && (
-                <ul className="list-disc pl-5 text-xs text-neutral-700 space-y-1">
-                  {optimizedResume.tips.map((s, i) => (
-                    <li key={i}>{s}</li>
-                  ))}
-                </ul>
-              )}
+              </div>
+
+              <div className="bg-white border border-neutral-200 rounded-xl p-4">
+                <div className="text-xs font-bold uppercase text-rose-700 mb-2">
+                  Missing Skills / Focus Areas ({missingSkills.length})
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {missingSkills.length > 0 ? (
+                    missingSkills.map((s) => (
+                      <span
+                        key={s}
+                        className="px-2.5 py-1 rounded-md bg-rose-50 text-rose-800 border border-rose-200 text-xs font-medium"
+                      >
+                        ✕ {s}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-xs text-emerald-700 font-medium">
+                      All listed required skills matched! Focus on round readiness & depth.
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
-          )}
-        </div>
-      )}
 
-      {/* Skill Gaps Across Active Applications */}
-      {missingSkillStats.length > 0 && (
-        <div className="flex flex-col gap-3">
-          <h3 className="text-sm font-bold tracking-widest text-neutral-400 uppercase">
-            Skill Gaps From Active Applications
-          </h3>
-          {missingSkillStats.map((item) => {
-            const priority = item.count >= 3 ? "HIGH" : item.count === 2 ? "MEDIUM" : "LOW";
-            const priorityColors = {
-              HIGH: "text-rose-700 bg-rose-50 border-rose-200",
-              MEDIUM: "text-amber-700 bg-amber-50 border-amber-200",
-              LOW: "text-emerald-700 bg-emerald-50 border-emerald-200",
-            };
-
-            return (
-              <div
-                key={item.skill}
-                className="bg-white border border-neutral-200 rounded-lg p-5 flex flex-col md:flex-row justify-between md:items-center gap-5 shadow-sm hover:border-neutral-300 transition-colors"
-              >
-                <div className="flex-1">
-                  <div className="flex items-center gap-4 mb-2">
-                    <h4 className="text-lg font-bold text-neutral-900">{item.skill}</h4>
-                    <span
-                      className={`text-[10px] font-bold px-2 py-1 rounded border uppercase tracking-wider ${priorityColors[priority]}`}
-                    >
-                      Priority: {priority}
-                    </span>
+            {/* 1. AI MENTOR CHAT BOX */}
+            {activeSection === "chat" && (
+              <div className="bg-white border border-neutral-200 rounded-xl shadow-sm overflow-hidden flex flex-col">
+                <div className="px-5 py-4 border-b border-neutral-100 bg-neutral-50 flex flex-wrap justify-between items-center gap-3">
+                  <div>
+                    <h3 className="text-base font-bold text-neutral-900">
+                      Gemini AI Preparation Mentor — {job.company} ({job.title})
+                    </h3>
+                    <p className="text-xs text-neutral-500">
+                      Context-aware mentor using your resume, this job's JD, your skill gaps, and conversation history.
+                    </p>
                   </div>
-                  <p className="text-sm text-neutral-600">
-                    Required by {item.count} applied{" "}
-                    {item.count === 1 ? "company" : "companies"}:{" "}
-                    <span className="font-medium text-neutral-800">
-                      {item.companies.join(", ")}
-                    </span>
-                  </p>
+                  {messages.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearChat}
+                      className="text-xs font-semibold text-neutral-500 hover:text-rose-600 px-3 py-1.5 rounded-lg border border-neutral-200 bg-white"
+                    >
+                      Clear Chat
+                    </button>
+                  )}
                 </div>
 
-                <button
-                  onClick={() => onStartInterview(item.skill)}
-                  className="bg-neutral-900 text-white px-6 py-3 rounded-lg font-medium hover:bg-neutral-800 transition-colors text-sm whitespace-nowrap"
+                {/* Starter Prompts */}
+                <div className="px-5 py-3 border-b border-neutral-100 flex flex-wrap gap-2 bg-white">
+                  {starterPrompts.map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      disabled={sending}
+                      onClick={() => sendMessage(prompt)}
+                      className="text-xs px-3 py-1.5 rounded-full border border-neutral-200 bg-neutral-50 hover:border-neutral-900 text-neutral-700 transition-colors disabled:opacity-50"
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Chat Messages */}
+                <div className="p-5 h-[430px] overflow-y-auto space-y-4 bg-neutral-50/40">
+                  {messages.length === 0 ? (
+                    <div className="h-full flex flex-col items-center justify-center text-center text-neutral-500 px-6">
+                      <div className="text-base font-semibold text-neutral-800 mb-1">
+                        Ask anything about preparing for {job.company}
+                      </div>
+                      <p className="text-xs max-w-md">
+                        Ask for concept explanations, coding exercises, SQL/DBMS queries, code reviews, or what to study next for your missing skills.
+                      </p>
+                    </div>
+                  ) : (
+                    messages.map((msg, idx) => {
+                      const isUser = msg.role === "user";
+                      return (
+                        <div
+                          key={idx}
+                          className={`flex ${isUser ? "justify-end" : "justify-start"}`}
+                        >
+                          <div
+                            className={`max-w-[85%] rounded-2xl px-4 py-3 ${
+                              isUser
+                                ? "bg-neutral-900 text-white"
+                                : "bg-white border border-neutral-200 text-neutral-800 shadow-xs"
+                            }`}
+                          >
+                            <div
+                              className={`text-[10px] font-bold uppercase tracking-wider mb-1 ${
+                                isUser ? "text-neutral-400" : "text-[#008080]"
+                              }`}
+                            >
+                              {isUser ? "You" : "Gemini Mentor"}
+                            </div>
+                            <FormattedMessage content={msg.content} />
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                  {sending && (
+                    <div className="flex justify-start">
+                      <div className="bg-white border border-neutral-200 rounded-2xl px-4 py-3 text-xs text-neutral-500 italic">
+                        Gemini is thinking...
+                      </div>
+                    </div>
+                  )}
+                  <div ref={chatEndRef} />
+                </div>
+
+                {chatError && (
+                  <div className="mx-5 my-2 p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-medium text-rose-800">
+                    ⚠️ {chatError}
+                  </div>
+                )}
+
+                {/* Input Bar */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    sendMessage();
+                  }}
+                  className="p-4 border-t border-neutral-200 bg-white flex gap-2"
                 >
-                  Practice Interview →
-                </button>
+                  <input
+                    type="text"
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    placeholder={`Ask Gemini how to prepare for ${job.title} at ${job.company}...`}
+                    className="flex-1 px-4 py-3 rounded-xl border border-neutral-200 text-sm focus:outline-none focus:border-neutral-900"
+                  />
+                  <button
+                    type="submit"
+                    disabled={sending || !chatInput.trim()}
+                    className="px-6 py-3 rounded-xl bg-neutral-900 text-white text-sm font-bold hover:bg-neutral-800 disabled:opacity-50"
+                  >
+                    {sending ? "Sending..." : "Send"}
+                  </button>
+                </form>
               </div>
-            );
-          })}
-        </div>
+            )}
+
+            {/* 2. PERSISTENT LEARNING ROADMAP */}
+            {activeSection === "roadmap" && (
+              <div className="bg-white border border-neutral-200 rounded-xl p-6 shadow-sm space-y-4">
+                <div className="flex justify-between items-center border-b border-neutral-100 pb-3">
+                  <div>
+                    <h3 className="text-base font-bold text-neutral-900">
+                      Job-Specific Learning Roadmap
+                    </h3>
+                    <p className="text-xs text-neutral-500">
+                      Ordered by priority for {job.company} — {job.title}. Completion is saved to MongoDB.
+                    </p>
+                  </div>
+                  <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#E6FAFA] text-[#008080]">
+                    {progress.completion_pct}% Complete
+                  </span>
+                </div>
+
+                {roadmap.length === 0 ? (
+                  <p className="text-sm text-neutral-500 py-6 text-center">
+                    No roadmap topics generated for this drive.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {roadmap.map((topic) => (
+                      <div
+                        key={topic.id}
+                        className={`p-5 rounded-xl border transition-colors ${
+                          topic.completed
+                            ? "bg-emerald-50/40 border-emerald-200"
+                            : "bg-neutral-50/60 border-neutral-200"
+                        }`}
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                          <div className="space-y-2 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span
+                                className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${
+                                  topic.priority_rank === 1
+                                    ? "bg-rose-50 text-rose-700 border-rose-200"
+                                    : topic.priority_rank === 2
+                                    ? "bg-amber-50 text-amber-700 border-amber-200"
+                                    : "bg-blue-50 text-blue-700 border-blue-200"
+                                }`}
+                              >
+                                {topic.priority}
+                              </span>
+                              <h4 className="text-base font-bold text-neutral-900">
+                                {topic.topic}
+                              </h4>
+                            </div>
+
+                            <p className="text-xs text-neutral-700">
+                              <strong>Why required:</strong> {topic.why_required}
+                            </p>
+                            {topic.concepts?.length > 0 && (
+                              <p className="text-xs text-neutral-600">
+                                <strong>Concepts:</strong> {topic.concepts.join(" · ")}
+                              </p>
+                            )}
+                            {topic.exercises?.length > 0 && (
+                              <p className="text-xs text-neutral-600">
+                                <strong>Exercise:</strong> {topic.exercises[0]}
+                              </p>
+                            )}
+                            {topic.expected_outcome && (
+                              <p className="text-xs text-neutral-600">
+                                <strong>Outcome:</strong> {topic.expected_outcome}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex sm:flex-col gap-2 shrink-0">
+                            <button
+                              type="button"
+                              disabled={togglingTopic === topic.id}
+                              onClick={() => handleToggleTopic(topic.id, topic.completed)}
+                              className={`px-4 py-2 rounded-lg text-xs font-bold border transition-colors ${
+                                topic.completed
+                                  ? "bg-emerald-600 text-white border-emerald-600"
+                                  : "bg-white text-neutral-800 border-neutral-300 hover:border-black"
+                              }`}
+                            >
+                              {topic.completed ? "✓ Completed" : "Mark Completed"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveSection("chat");
+                                sendMessage(
+                                  `Teach me "${topic.topic}" with practical examples and a quick exercise for ${job.company}.`
+                                );
+                              }}
+                              className="px-4 py-2 rounded-lg text-xs font-bold bg-neutral-900 text-white hover:bg-neutral-800"
+                            >
+                              Ask Mentor →
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 3. JOB & GAP OVERVIEW */}
+            {activeSection === "overview" && (
+              <div className="bg-white border border-neutral-200 rounded-xl p-6 shadow-sm space-y-6">
+                <div>
+                  <h3 className="text-base font-bold text-neutral-900 mb-2">
+                    Official Job Description — {job.company} ({job.title})
+                  </h3>
+                  <div className="bg-neutral-50 border border-neutral-200 rounded-xl p-4 text-sm text-neutral-700 whitespace-pre-wrap leading-relaxed">
+                    {job.jd_text || job.description || "No detailed job description provided."}
+                  </div>
+                </div>
+
+                {contextData.recommendations?.length > 0 && (
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-500 mb-3">
+                      Job-Specific Improvement Recommendations
+                    </h4>
+                    <ul className="space-y-2 text-sm text-neutral-700 list-disc pl-5">
+                      {contextData.recommendations.map((rec, i) => (
+                        <li key={i}>{rec}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )
       )}
     </div>
   );

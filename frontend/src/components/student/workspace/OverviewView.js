@@ -1,13 +1,13 @@
 import React from "react";
 
-export default function OverviewView({ profile, applications, setActiveTab }) {
+export default function OverviewView({ profile, applications, setActiveTab, onPrepareJob }) {
   const activeApps = applications.filter(a => a.rounds.some(r => r.status === "pending" || r.status === "upcoming"));
   
   const upcomingRounds = [];
   activeApps.forEach(app => {
     const round = app.rounds.find(r => r.status === "pending") || app.rounds.find(r => r.status === "upcoming");
     if (round) {
-      upcomingRounds.push({ company: app.company, title: app.title, round: round.name, date: app.dateApplied, missing: app.missingSkills });
+      upcomingRounds.push({ jobId: app.job_id || app.jobId, company: app.company, title: app.title, round: round.name, date: app.dateApplied, missing: app.missingSkills });
     }
   });
   
@@ -30,7 +30,14 @@ export default function OverviewView({ profile, applications, setActiveTab }) {
           )}
         </div>
         <button 
-          onClick={() => setActiveTab(nextRound ? "preparation" : "opportunities")}
+          onClick={() => {
+            if (nextRound) {
+              if (onPrepareJob) onPrepareJob(nextRound.jobId);
+              else setActiveTab("preparation");
+            } else {
+              setActiveTab("opportunities");
+            }
+          }}
           className="shrink-0 bg-neutral-900 text-white px-5 py-2.5 rounded-lg font-bold hover:bg-neutral-800 transition-colors text-sm"
         >
           {nextRound ? "Prepare Now →" : "View Opportunities →"}

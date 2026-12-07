@@ -71,6 +71,8 @@ class DatabaseService:
                 "analytics",
                 "notifications",
                 "applications",
+                "preparation_progress",
+                "preparation_chats",
             ]
             
             for collection_name in collections:
@@ -84,6 +86,8 @@ class DatabaseService:
             await self.database.user_sessions.create_index("refresh_token_hash", unique=True)
             await self.database.notifications.create_index([("user_id", 1), ("read", 1), ("created_at", -1)])
             await self.database.applications.create_index([("user_id", 1), ("job_id", 1)], unique=True)
+            await self.database.preparation_progress.create_index([("user_id", 1), ("job_id", 1)], unique=True)
+            await self.database.preparation_chats.create_index([("user_id", 1), ("job_id", 1)], unique=True)
             
             # Initialize sample data
             await self.initialize_sample_data()

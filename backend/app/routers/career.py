@@ -5,6 +5,7 @@ from app.services.database import get_database
 from app.services.career_readiness import compute_from_student
 from app.services.rag.assistant import chat, get_conversation
 from app.services.rag.vector_store import index_platform_resources
+from app.services.gemini_client import GeminiError
 from app.dependencies import get_current_user
 
 router = APIRouter()
@@ -73,7 +74,10 @@ async def assistant_chat(body: ChatRequest, current_user: dict = Depends(get_cur
         context_parts.append("Active Applications: " + "; ".join(apps[:5]))
 
     context = " | ".join(context_parts) if context_parts else None
-    return await chat(user_id, body.message, context)
+    try:
+        return await chat(user_id, body.message, context)
+    except GeminiError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
 @router.get("/assistant/history")
 async def assistant_history(current_user: dict = Depends(get_current_user)):

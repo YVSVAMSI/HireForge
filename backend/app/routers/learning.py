@@ -6,7 +6,6 @@ from app.services.recommender import get_recommender
 from app.services.extractor import extract_text_from_file
 from app.services.semantic_matcher import extract_job_requirements, match_skills_semantic
 from app.services.ats import compute_ats_score
-from app.services.resume_optimizer import optimize_resume_sections
 from app.utils.storage import save_uploaded_file
 from app.config import UPLOAD_DIR
 from app.dependencies import get_current_user
@@ -188,23 +187,4 @@ async def semantic_job_match(
     )
 
     return analysis
-
-
-@router.post("/resume/optimize")
-async def optimize_resume(
-    body: OptimizeRequest,
-    current_user: dict = Depends(get_current_user)
-):
-    db = await get_database()
-    user_id = current_user["id"]
-    profile = await db.database.student_profiles.find_one({"user_id": user_id})
-    if not profile or "resume" not in profile:
-        raise HTTPException(status_code=404, detail="Resume profile not found")
-
-    resume = profile["resume"]
-    return optimize_resume_sections(
-        resume.get("raw_text", ""),
-        resume.get("structured_profile", {}),
-        body.target_role or resume.get("career_goal", "")
-    )
 

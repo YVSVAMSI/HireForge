@@ -2,7 +2,7 @@ from typing import List, Dict, Optional
 from datetime import datetime
 
 from app.services.rag.vector_store import get_vector_store, index_platform_resources
-from app.services.gemini_client import generate_text
+from app.services.gemini_client import generate_chat_reply
 from app.services.database import get_database
 
 
@@ -47,15 +47,22 @@ async def chat(user_id: str, message: str, student_context: Optional[Dict] = Non
 
     context = "\n\n---\n\n".join(context_parts)
     history = await get_conversation(user_id)
-    history_text = "\n".join(f"{m['role']}: {m['content'][:300]}" for m in history[-6:])
+    messages = [
+        {"role": "assistant" if m.get("role") == "assistant" else "user", "content": m.get("content", "")}
+        for m in history[-10:]
+        if m.get("content")
+    ]
+    messages.append({"role": "user", "content": message})
 
-    system = """You are an AI Career Assistant for a placement preparation platform.
-Answer questions about resumes, ATS scores, job matching, interview prep, and learning roadmaps.
-Use the retrieved context below. Be specific, actionable, and encouraging.
-If information is missing, say so honestly."""
+    system = (
+        "You are HireForge's AI Preparation Mentor for campus placements. "
+        "Give accurate, practical, job-specific technical explanations, code examples, SQL/DBMS help, "
+        "and study recommendations tailored to the student's profile and target job. "
+        "Never invent company-specific questions or requirements that aren't in the context.\n\n"
+        f"Student & Retrieval Context:\n{context}"
+    )
 
-    prompt = f"{system}\n\nContext:\n{context}\n\nRecent conversation:\n{history_text}\n\nStudent question: {message}"
-    response = generate_text(prompt)
+    response = generate_chat_reply(messages=messages, system_instruction=system)
 
     sources = [{"type": d["type"], "snippet": d["content"][:200], "relevance": d.get("relevance", 0)} for d in retrieved]
     await save_message(user_id, "user", message)

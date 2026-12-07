@@ -19,6 +19,7 @@ from app.routers import applications as applications_router
 from app.routers import career as career_router
 from app.routers import jobs as jobs_router
 from app.routers import notifications as notifications_router
+from app.routers import preparation as preparation_router
 from app.routers import upload as upload_router
 from app.services.rag import assistant as assistant_service
 from app import dependencies as deps_module
@@ -160,6 +161,8 @@ class FakeDatabase:
         self.companies = FakeAsyncCollection()
         self.user_sessions = FakeAsyncCollection()
         self.conversations = FakeAsyncCollection()
+        self.preparation_progress = FakeAsyncCollection()
+        self.preparation_chats = FakeAsyncCollection()
 
 
 class FakeDatabaseService:
@@ -185,6 +188,7 @@ def fake_db(monkeypatch, tmp_path):
         career_router,
         jobs_router,
         notifications_router,
+        preparation_router,
         upload_router,
         assistant_service,
     ):
@@ -883,60 +887,125 @@ async def test_unrelated_nptel_certificate_scores_low_and_jd_persists_in_db(fake
 
 
 @pytest.mark.asyncio
-async def test_gemini_career_assistant_rest_and_fallback(fake_db, monkeypatch):
+async def test_gemini_preparation_workspace_and_removed_endpoints(fake_db, monkeypatch):
     from app.services import gemini_client
 
     student_user = {
         "_id": ObjectId(),
-        "email": "chat@college.edu",
-        "name": "Chat Student",
+        "email": "prep@college.edu",
+        "name": "Prep Student",
         "role": "student",
     }
-    fake_db.database.users.docs.append(student_user)
-    fake_db.database.student_profiles.docs.append({
-        "user_id": str(student_user["_id"]),
-        "branch": "CSE",
-        "cgpa": 9.1,
-        "resume": {
-            "ats": {"score": 82},
-            "career_goal": "Software Engineer",
-            "structured_profile": {"skills": ["Python", "SQL"]},
-        },
-    })
-    fake_db.database.applications.docs.append({
+    inelig_user = {
         "_id": ObjectId(),
-        "user_id": str(student_user["_id"]),
-        "company": "Acme Robotics",
-        "title": "SDE",
-        "current_round": "Online Assessment",
-        "status": "In Progress",
-        "missing_skills": ["Docker"],
-    })
+        "email": "lowprep@college.edu",
+        "name": "Low CGPA Student",
+        "role": "student",
+    }
+    fake_db.database.users.docs.extend([student_user, inelig_user])
+    fake_db.database.student_profiles.docs.extend([
+        {
+            "user_id": str(student_user["_id"]),
+            "branch": "CSE",
+            "cgpa": 9.1,
+            "tenth_pct": 88.0,
+            "twelfth_pct": 90.0,
+            "active_backlogs": 0,
+            "resume": {
+                "raw_text": "Prep Student\nExperience\nBuilt FastAPI APIs with Python and SQL.\nProjects\nTask Manager.",
+                "ats": {"score": 82},
+                "canonical": [{"skill": "Python"}, {"skill": "SQL"}],
+                "structured_profile": {"skills": ["Python", "SQL"]},
+            },
+        },
+        {
+            "user_id": str(inelig_user["_id"]),
+            "branch": "CSE",
+            "cgpa": 6.5,
+            "tenth_pct": 70.0,
+            "twelfth_pct": 75.0,
+            "active_backlogs": 0,
+        },
+    ])
+
+    elig_job_id = ObjectId()
+    inelig_job_id = ObjectId()
+    fake_db.database.job_profiles.docs.extend([
+        {
+            "_id": elig_job_id,
+            "title": "Backend Engineer",
+            "company": "Acme Robotics",
+            "required_skills": ["Python", "SQL", "Docker", "Kubernetes"],
+            "preferred_skills": ["Redis"],
+            "description": "Build scalable Python & Docker microservices.",
+            "jd_text": "Build scalable Python & Docker microservices with SQL and Kubernetes.",
+            "rounds": ["Applied", "Online Assessment", "Technical Round 1", "Offer"],
+            "eligibility_criteria": {"min_cgpa": 8.5},
+        },
+        {
+            "_id": inelig_job_id,
+            "title": "Elite AI Engineer",
+            "company": "UltraCorp",
+            "required_skills": ["PyTorch"],
+            "eligibility_criteria": {"min_cgpa": 9.8},
+        },
+    ])
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        # 1. Offline fallback must NOT return "SCORE: 70" for career prep questions
+        # 1. Obsolete endpoints are removed (404)
+        assert (await client.post("/api/interview/generate", headers=_auth_header(student_user), json={"role": "SWE"})).status_code == 404
+        assert (await client.post("/api/resume/optimize", headers=_auth_header(student_user), json={"target_role": "SWE"})).status_code == 404
+
+        # 2. Eligible placements returns only Acme Robotics for student_user
+        elig_res = await client.get("/api/placements/eligible", headers=_auth_header(student_user))
+        assert elig_res.status_code == 200
+        assert [j["id"] for j in elig_res.json()] == [str(elig_job_id)]
+
+        # 3. Ineligible student blocked from preparation context (403)
+        blocked_res = await client.get(f"/api/preparation/{elig_job_id}/context", headers=_auth_header(inelig_user))
+        assert blocked_res.status_code == 403
+
+        # 4. Preparation context returns real gaps and roadmap
+        ctx_res = await client.get(f"/api/preparation/{elig_job_id}/context", headers=_auth_header(student_user))
+        assert ctx_res.status_code == 200
+        ctx = ctx_res.json()
+        assert "Python" in ctx["matching_skills"]
+        assert "Docker" in ctx["missing_skills"]
+        assert len(ctx["roadmap"]) > 0
+
+        # 5. Roadmap topic completion persists in MongoDB
+        first_topic_id = ctx["roadmap"][0]["id"]
+        prog_res = await client.patch(
+            f"/api/preparation/{elig_job_id}/progress",
+            headers=_auth_header(student_user),
+            json={"topic_id": first_topic_id, "completed": True},
+        )
+        assert prog_res.status_code == 200
+        assert prog_res.json()["progress"]["completed_count"] == 1
+
+        ctx_reloaded = (await client.get(f"/api/preparation/{elig_job_id}/context", headers=_auth_header(student_user))).json()
+        assert ctx_reloaded["progress"]["completed_count"] == 1
+
+        # 6. Missing Gemini key returns explicit 503 (never fake AI text)
         monkeypatch.delenv("GEMINI_API_KEY", raising=False)
         monkeypatch.delenv("GEMINI_API_URL", raising=False)
         monkeypatch.setattr(gemini_client, "GEMINI_API_KEY", "")
         monkeypatch.setattr(gemini_client, "GEMINI_API_URL", "")
 
-        offline_res = await client.post(
-            "/api/assistant/chat",
+        no_key_res = await client.post(
+            f"/api/preparation/{elig_job_id}/chat",
             headers=_auth_header(student_user),
-            json={"message": "How should I prepare for Acme Robotics Online Assessment?"},
+            json={"message": "How do I containerize a FastAPI app with Docker?"},
         )
-        assert offline_res.status_code == 200
-        assert "SCORE: 70" not in offline_res.json()["response"]
+        assert no_key_res.status_code == 503
+        assert "GEMINI_API_KEY" in no_key_res.json()["detail"]
 
-        # 2. Live Gemini REST call using GEMINI_API_URL / GEMINI_API_KEY via httpx.post
+        # 7. Real Gemini REST call succeeds, sends systemInstruction + context, and persists chat history
         captured = {}
 
         class FakeResp:
             status_code = 200
-
-            def raise_for_status(self):
-                pass
 
             def json(self):
                 return {
@@ -944,7 +1013,7 @@ async def test_gemini_career_assistant_rest_and_fallback(fake_db, monkeypatch):
                         {
                             "content": {
                                 "parts": [
-                                    {"text": "Focus on Python DSA problems and review Docker fundamentals for Acme Robotics OA."}
+                                    {"text": "For Acme Robotics, start by writing a multi-stage Dockerfile for your FastAPI service."}
                                 ]
                             }
                         }
@@ -953,24 +1022,32 @@ async def test_gemini_career_assistant_rest_and_fallback(fake_db, monkeypatch):
 
         def fake_post(url, json=None, headers=None, timeout=None):
             captured["url"] = url
-            captured["prompt"] = json["contents"][0]["parts"][0]["text"]
+            captured["payload"] = json
             return FakeResp()
 
-        monkeypatch.setenv(
-            "GEMINI_API_URL",
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=test-key",
-        )
+        monkeypatch.setenv("GEMINI_API_KEY", "fake-live-key")
         monkeypatch.setattr(httpx, "post", fake_post)
 
-        live_res = await client.post(
-            "/api/assistant/chat",
+        chat_res = await client.post(
+            f"/api/preparation/{elig_job_id}/chat",
             headers=_auth_header(student_user),
-            json={"message": "How should I prepare for Acme Robotics Online Assessment?"},
+            json={"message": "How do I containerize a FastAPI app with Docker?"},
         )
-        assert live_res.status_code == 200
-        assert "Acme Robotics" in captured["prompt"]
-        assert "Docker" in captured["prompt"]
-        assert live_res.json()["response"] == "Focus on Python DSA problems and review Docker fundamentals for Acme Robotics OA."
+        assert chat_res.status_code == 200
+        assert "Acme Robotics" in captured["payload"]["systemInstruction"]["parts"][0]["text"]
+        assert "Docker" in captured["payload"]["systemInstruction"]["parts"][0]["text"]
+        assert chat_res.json()["reply"].startswith("For Acme Robotics")
+        assert len(chat_res.json()["messages"]) == 2
+
+        # History persists in context reload & can be cleared
+        ctx_with_chat = (await client.get(f"/api/preparation/{elig_job_id}/context", headers=_auth_header(student_user))).json()
+        assert len(ctx_with_chat["messages"]) == 2
+
+        del_res = await client.delete(f"/api/preparation/{elig_job_id}/chat", headers=_auth_header(student_user))
+        assert del_res.status_code == 200
+        ctx_cleared = (await client.get(f"/api/preparation/{elig_job_id}/context", headers=_auth_header(student_user))).json()
+        assert ctx_cleared["messages"] == []
+
 
 
 
