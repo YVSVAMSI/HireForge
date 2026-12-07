@@ -1,6 +1,8 @@
 import React from "react";
+import { useNavigate } from "react-router-dom";
 
-export default function OverviewView({ profile, applications, setActiveTab, onPrepareJob }) {
+export default function OverviewView({ profile, applications, setActiveTab }) {
+  const navigate = useNavigate();
   const activeApps = applications.filter(a => a.rounds.some(r => r.status === "pending" || r.status === "upcoming"));
   
   const upcomingRounds = [];
@@ -32,8 +34,7 @@ export default function OverviewView({ profile, applications, setActiveTab, onPr
         <button 
           onClick={() => {
             if (nextRound) {
-              if (onPrepareJob) onPrepareJob(nextRound.jobId);
-              else setActiveTab("preparation");
+              navigate(nextRound.jobId ? `/preparation?jobId=${nextRound.jobId}` : "/preparation");
             } else {
               setActiveTab("opportunities");
             }

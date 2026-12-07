@@ -2,7 +2,6 @@ import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import client from "../api/client";
 import { useAuth } from "../context/AuthContext";
-import UploadResume from "../components/student/UploadResume";
 import { C, FONT, card, btn } from "../components/ui/DS";
 
 export default function Home() {
@@ -16,6 +15,10 @@ export default function Home() {
   const [loadingJobs, setLoadingJobs] = useState(false);
   const [loadingAnalysis, setLoadingAnalysis] = useState(false);
   const [error, setError] = useState("");
+  const [snapshotFile, setSnapshotFile] = useState(null);
+  const [snapshotAnalyzing, setSnapshotAnalyzing] = useState(false);
+  const [snapshotResult, setSnapshotResult] = useState(null);
+  const [snapshotError, setSnapshotError] = useState("");
 
   useEffect(() => {
     if (!user || user.role === "admin") return;
@@ -323,15 +326,150 @@ export default function Home() {
             </div>
           )}
 
-          {/* Optional Quick Resume Check */}
-          <div className="bg-white border border-[#EAEAEA] rounded-2xl p-6 shadow-sm">
-            <h3 className="text-base font-bold text-[#111111] mb-1">
-              Update or Test a Resume
-            </h3>
-            <p className="text-xs text-neutral-500 mb-4">
-              Analyze a resume snapshot without overwriting your primary profile, or manage applications in your Workspace.
-            </p>
-            <UploadResume mode="analyze" jobId={selectedJobId || null} />
+          {/* Last Card: Extract Everything & Google-Style ATS Evaluation */}
+          <div className="bg-white border border-[#EAEAEA] rounded-2xl p-6 shadow-sm space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-[#111111]">
+                  Resume Skill Extractor &amp; Google-Style ATS Check
+                </h3>
+                <p className="text-xs text-neutral-500 mt-0.5">
+                  Upload any resume (PDF/DOCX) to extract skills, education, projects, experience, and compute a Google-rubric ATS score
+                  {selectedJob ? ` evaluated against ${selectedJob.company}'s JD` : ""}. Your stored profile is not overwritten.
+                </p>
+              </div>
+              <label className="cursor-pointer shrink-0 px-4 py-2.5 rounded-xl bg-[#111111] text-white text-xs font-bold hover:bg-neutral-800 transition-colors">
+                {snapshotAnalyzing ? "Analyzing Resume..." : snapshotFile ? `Re-upload (${snapshotFile.name})` : "Upload Resume (PDF / DOCX)"}
+                <input
+                  type="file"
+                  accept=".pdf,.doc,.docx"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    setSnapshotFile(file);
+                    setSnapshotError("");
+                    setSnapshotAnalyzing(true);
+                    try {
+                      const fd = new FormData();
+                      fd.append("file", file);
+                      if (selectedJobId) fd.append("job_id", selectedJobId);
+                      const res = await client.post("/analyze_resume", fd);
+                      setSnapshotResult(res.data);
+                    } catch (err) {
+                      setSnapshotError(err.response?.data?.detail || "Failed to analyze resume.");
+                    } finally {
+                      setSnapshotAnalyzing(false);
+                    }
+                  }}
+                />
+              </label>
+            </div>
+
+            {snapshotError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 font-medium">
+                {snapshotError}
+              </div>
+            )}
+
+            {snapshotResult && (
+              <div className="border-t border-neutral-100 pt-5 space-y-5">
+                {/* Score & Google Breakdown */}
+                <div className="flex flex-col md:flex-row gap-5 items-start">
+                  <div className="p-5 rounded-xl bg-neutral-50 border border-neutral-200 text-center min-w-[180px] shrink-0">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 mb-1">
+                      Google-Style ATS Score
+                    </div>
+                    <div className="text-4xl font-bold text-[#111111]">
+                      {snapshotResult.ats?.score ?? 0}
+                      <span className="text-base font-normal text-neutral-400">/100</span>
+                    </div>
+                    <div className="text-[11px] text-[#008080] font-semibold mt-1">
+                      {snapshotResult.ats?.xyz_bullets_count ?? 0} XYZ Impact Bullets
+                    </div>
+                  </div>
+
+                  <div className="flex-1 space-y-3 w-full">
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
+                      {Object.entries(snapshotResult.ats?.breakdown || {}).map(([key, val]) => {
+                        if (key === "word_count") return null;
+                        const label = key.replace(/_/g, " ").replace(/\bscore\b/i, "").trim();
+                        return (
+                          <div key={key} className="p-2.5 rounded-lg bg-neutral-50 border border-neutral-200">
+                            <div className="text-neutral-500 capitalize text-[11px]">{label}</div>
+                            <div className="font-bold text-neutral-900 mt-0.5">{val}</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {snapshotResult.ats?.suggestions?.length > 0 && (
+                      <ul className="list-disc pl-5 text-xs text-neutral-700 space-y-1">
+                        {snapshotResult.ats.suggestions.map((tip, i) => (
+                          <li key={i}>{tip}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+
+                {/* Extracted Skills */}
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-wider text-neutral-500 mb-2">
+                    Extracted Skills ({snapshotResult.canonical?.length || 0})
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(snapshotResult.canonical || []).map((c, idx) => (
+                      <span key={`${c.skill}-${idx}`} className="px-2.5 py-1 rounded-md bg-[#E6FAFA] text-[#008080] text-xs font-semibold">
+                        {c.skill}
+                      </span>
+                    ))}
+                    {(!snapshotResult.canonical || snapshotResult.canonical.length === 0) && (
+                      <span className="text-xs text-neutral-500">No canonical skills extracted.</span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Extracted Structured Resume Details */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                  <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200">
+                    <div className="font-bold uppercase text-neutral-500 mb-2">
+                      Education ({snapshotResult.structured_profile?.education?.length || 0})
+                    </div>
+                    <ul className="space-y-1 text-neutral-700">
+                      {(snapshotResult.structured_profile?.education || []).slice(0, 4).map((ed, i) => (
+                        <li key={i}>• {typeof ed === "string" ? ed : ed.degree || ed.institution || JSON.stringify(ed)}</li>
+                      ))}
+                      {!(snapshotResult.structured_profile?.education?.length) && <li className="text-neutral-400">None detected</li>}
+                    </ul>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200">
+                    <div className="font-bold uppercase text-neutral-500 mb-2">
+                      Experience ({snapshotResult.structured_profile?.experience?.length || 0})
+                    </div>
+                    <ul className="space-y-1 text-neutral-700">
+                      {(snapshotResult.structured_profile?.experience || []).slice(0, 4).map((ex, i) => (
+                        <li key={i}>• {typeof ex === "string" ? ex : ex.role || ex.company || ex.title || JSON.stringify(ex)}</li>
+                      ))}
+                      {!(snapshotResult.structured_profile?.experience?.length) && <li className="text-neutral-400">None detected</li>}
+                    </ul>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200">
+                    <div className="font-bold uppercase text-neutral-500 mb-2">
+                      Projects ({snapshotResult.structured_profile?.projects?.length || 0})
+                    </div>
+                    <ul className="space-y-1 text-neutral-700">
+                      {(snapshotResult.structured_profile?.projects || []).slice(0, 4).map((pr, i) => (
+                        <li key={i}>• {typeof pr === "string" ? pr : pr.name || pr.title || JSON.stringify(pr)}</li>
+                      ))}
+                      {!(snapshotResult.structured_profile?.projects?.length) && <li className="text-neutral-400">None detected</li>}
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

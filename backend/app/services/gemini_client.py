@@ -5,6 +5,7 @@ import httpx
 from app.config import GEMINI_API_KEY, GEMINI_API_URL, GEMINI_MODEL
 
 logger = logging.getLogger(__name__)
+_DISCOVERED_MODEL: Optional[str] = None
 
 
 class GeminiError(Exception):
@@ -62,6 +63,33 @@ def _extract_reply_text(data: Dict) -> str:
     return reply
 
 
+def _discover_available_models(api_key: str) -> List[str]:
+    """Query Google AI ListModels to find models supporting generateContent for this key."""
+    discovered: List[str] = []
+    for version in ("v1beta", "v1"):
+        try:
+            resp = httpx.get(
+                f"https://generativelanguage.googleapis.com/{version}/models",
+                headers={"x-goog-api-key": api_key},
+                timeout=15.0,
+            )
+            if resp.status_code != 200:
+                continue
+            models = resp.json().get("models") or []
+            for m in models:
+                methods = m.get("supportedGenerationMethods") or []
+                name = (m.get("name") or "").replace("models/", "")
+                if "generateContent" in methods and name and "gemini" in name.lower():
+                    discovered.append(f"{version}:{name}")
+            if discovered:
+                break
+        except Exception:
+            continue
+    # Prefer flash models first for speed
+    discovered.sort(key=lambda item: (0 if "flash" in item else 1, item))
+    return discovered
+
+
 def generate_chat_reply(
     messages: List[Dict[str, str]],
     system_instruction: Optional[str] = None,
@@ -72,6 +100,7 @@ def generate_chat_reply(
     Call the official Google Gemini generateContent REST API using multi-turn conversation format.
     Raises GeminiError subclasses on missing configuration, invalid key, rate limits, or timeouts.
     """
+    global _DISCOVERED_MODEL
     api_key, api_url, configured_model = _get_gemini_credentials()
     if not api_key and not api_url:
         raise GeminiConfigError(
@@ -89,26 +118,40 @@ def generate_chat_reply(
     if not contents:
         raise GeminiError("Message cannot be empty.", status_code=400)
 
-    payload: Dict = {
-        "contents": contents,
-        "generationConfig": {
-            "temperature": temperature,
-            "maxOutputTokens": max_output_tokens,
-        },
-    }
-    if system_instruction and system_instruction.strip():
-        payload["systemInstruction"] = {"parts": [{"text": system_instruction.strip()}]}
+    def _build_payload(include_system_field: bool = True) -> Dict:
+        payload: Dict = {
+            "contents": contents,
+            "generationConfig": {
+                "temperature": temperature,
+                "maxOutputTokens": max_output_tokens,
+            },
+        }
+        if system_instruction and system_instruction.strip():
+            if include_system_field:
+                payload["systemInstruction"] = {"parts": [{"text": system_instruction.strip()}]}
+            else:
+                # Fallback for v1 endpoints that don't support systemInstruction field
+                patched = list(contents)
+                patched[0] = {
+                    "role": "user",
+                    "parts": [{"text": f"[Context & Instructions]\n{system_instruction.strip()}\n\n[Question]\n{contents[0]['parts'][0]['text']}"}],
+                }
+                payload["contents"] = patched
+        return payload
 
-    def _dispatch(url: str, headers: Dict[str, str]) -> Optional[str]:
+    def _dispatch(url: str, headers: Dict[str, str], include_system: bool = True) -> tuple[Optional[str], Optional[str]]:
         try:
-            resp = httpx.post(url, json=payload, headers=headers, timeout=30.0)
+            resp = httpx.post(url, json=_build_payload(include_system), headers=headers, timeout=30.0)
         except httpx.TimeoutException:
             raise GeminiError("Gemini API request timed out. Please try again.", status_code=504)
         except httpx.RequestError as exc:
             raise GeminiError(f"Could not reach Gemini API: {exc}", status_code=502)
 
         if resp.status_code == 404:
-            return None
+            return None, _extract_error_detail(resp)
+        if resp.status_code == 400 and include_system and "systemInstruction" in resp.text:
+            # Retry once without systemInstruction field (e.g. older v1 endpoint)
+            return _dispatch(url, headers, include_system=False)
         if resp.status_code in (401, 403):
             raise GeminiConfigError(f"Invalid or unauthorized Gemini API key: {_extract_error_detail(resp)}")
         if resp.status_code == 429:
@@ -116,29 +159,69 @@ def generate_chat_reply(
         if resp.status_code >= 400:
             raise GeminiError(f"Gemini API error ({resp.status_code}): {_extract_error_detail(resp)}", status_code=502)
 
-        return _extract_reply_text(resp.json())
+        return _extract_reply_text(resp.json()), None
 
     if api_url:
         headers = {"Content-Type": "application/json"}
         if api_key and "key=" not in api_url:
             headers["x-goog-api-key"] = api_key
-        reply = _dispatch(api_url, headers)
+        target_url = api_url
+        if ":generateContent" not in target_url and not target_url.rstrip("/").endswith("generateContent"):
+            base = target_url.rstrip("/")
+            target_url = f"{base}/models/{configured_model}:generateContent" if "/models" not in base else f"{base}:generateContent"
+        reply, err_404 = _dispatch(target_url, headers)
         if reply is None:
-            raise GeminiError("Configured GEMINI_API_URL returned 404 (model or endpoint not found).", status_code=502)
+            raise GeminiError(f"Configured GEMINI_API_URL returned 404: {err_404}", status_code=502)
         return reply
 
-    models_to_try: List[str] = []
-    for m in (configured_model, "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"):
-        if m and m not in models_to_try:
-            models_to_try.append(m)
+    candidate_specs: List[str] = []
+    if _DISCOVERED_MODEL:
+        candidate_specs.append(_DISCOVERED_MODEL)
+    for m in (
+        configured_model,
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+        "gemini-2.0-flash-lite",
+        "gemini-flash-latest",
+        "gemini-1.5-flash-latest",
+        "gemini-1.5-flash",
+    ):
+        spec = f"v1beta:{m}"
+        if m and spec not in candidate_specs:
+            candidate_specs.append(spec)
 
-    for model_name in models_to_try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
-        reply = _dispatch(url, {"Content-Type": "application/json", "x-goog-api-key": api_key})
+    last_404_msg = ""
+    for spec in candidate_specs:
+        version, model_name = spec.split(":", 1)
+        url = f"https://generativelanguage.googleapis.com/{version}/models/{model_name}:generateContent"
+        reply, err_404 = _dispatch(url, {"Content-Type": "application/json", "x-goog-api-key": api_key})
         if reply is not None:
+            _DISCOVERED_MODEL = spec
             return reply
+        last_404_msg = err_404 or ""
 
-    raise GeminiError("No configured Gemini model was available on the API endpoint.", status_code=502)
+    # Dynamically discover models available to this API key via ListModels
+    for spec in _discover_available_models(api_key):
+        if spec in candidate_specs:
+            continue
+        version, model_name = spec.split(":", 1)
+        url = f"https://generativelanguage.googleapis.com/{version}/models/{model_name}:generateContent"
+        reply, err_404 = _dispatch(
+            url,
+            {"Content-Type": "application/json", "x-goog-api-key": api_key},
+            include_system=(version == "v1beta"),
+        )
+        if reply is not None:
+            _DISCOVERED_MODEL = spec
+            return reply
+        last_404_msg = err_404 or last_404_msg
+
+    raise GeminiError(
+        f"No compatible Gemini model responded for your API key ({last_404_msg or '404 Not Found'}). "
+        "Verify GEMINI_API_KEY in Render Environment Variables.",
+        status_code=502,
+    )
 
 
 def generate_text(prompt: str, context: str = "") -> str:

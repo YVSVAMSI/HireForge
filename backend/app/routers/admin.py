@@ -123,16 +123,29 @@ async def create_placement_drive(
         form = await request.form()
         uploaded = form.get("file")
         if uploaded is not None and isinstance(uploaded, StarletteUploadFile) and uploaded.filename:
-            if uploaded.content_type not in (
+            ext = os.path.splitext(uploaded.filename)[1].lower()
+            allowed_mimes = {
                 "application/pdf",
                 "application/msword",
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            ):
-                raise HTTPException(status_code=400, detail="Unsupported JD file type. Upload PDF/DOCX/DOC.")
+                "text/plain",
+                "text/markdown",
+            }
+            if uploaded.content_type not in allowed_mimes and ext not in (".pdf", ".doc", ".docx", ".txt", ".md"):
+                raise HTTPException(status_code=400, detail="Unsupported JD file type. Upload PDF, DOCX, DOC, or TXT.")
             os.makedirs(UPLOAD_DIR, exist_ok=True)
             jd_filepath = save_uploaded_file(uploaded, UPLOAD_DIR)
             jd_filename = uploaded.filename
-            jd_content_type = uploaded.content_type
+            if ext == ".pdf":
+                jd_content_type = "application/pdf"
+            elif ext == ".docx":
+                jd_content_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            elif ext == ".doc":
+                jd_content_type = "application/msword"
+            elif ext in (".txt", ".md"):
+                jd_content_type = "text/plain"
+            else:
+                jd_content_type = uploaded.content_type or "application/pdf"
             with open(jd_filepath, "rb") as f:
                 raw_bytes = f.read()
             if len(raw_bytes) <= 8 * 1024 * 1024:

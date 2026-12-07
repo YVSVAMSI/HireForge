@@ -30,7 +30,12 @@ def extract_text_from_pdf(path: str) -> str:
 
 def extract_text_from_docx(path: str) -> str:
     doc = docx.Document(path)
-    texts = [p.text for p in doc.paragraphs]
+    texts = [p.text for p in doc.paragraphs if p.text.strip()]
+    for table in doc.tables:
+        for row in table.rows:
+            row_text = " | ".join(cell.text.strip() for cell in row.cells if cell.text.strip())
+            if row_text:
+                texts.append(row_text)
     return "\n".join(texts)
 
 # Enhanced skill extractor with advanced NLP techniques

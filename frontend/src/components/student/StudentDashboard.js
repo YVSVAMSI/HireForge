@@ -2,7 +2,6 @@ import React, { useState, useEffect } from "react";
 import OverviewView from "./workspace/OverviewView";
 import OpportunitiesView from "./workspace/OpportunitiesView";
 import ApplicationsView from "./workspace/ApplicationsView";
-import PreparationView from "./workspace/PreparationView";
 import ProgressView from "./workspace/ProgressView";
 
 import client from "../../api/client";
@@ -10,7 +9,6 @@ import client from "../../api/client";
 export default function StudentDashboard() {
   const [profile, setProfile] = useState(null);
   const [activeTab, setActiveTab] = useState("overview");
-  const [prepJobId, setPrepJobId] = useState(null);
   const [toast, setToast] = useState({ show: false, message: "", type: "info" });
 
   const [jobs, setJobs] = useState([]);
@@ -121,7 +119,6 @@ export default function StudentDashboard() {
             { id: "overview", label: "Overview" },
             { id: "opportunities", label: "Opportunities" },
             { id: "applications", label: "Applications" },
-            { id: "preparation", label: "Preparation" },
             { id: "progress", label: "Progress" },
           ].map((tab) => (
             <button
@@ -216,10 +213,6 @@ export default function StudentDashboard() {
             profile={profile}
             applications={applications}
             setActiveTab={setActiveTab}
-            onPrepareJob={(jobId) => {
-              if (jobId) setPrepJobId(jobId);
-              setActiveTab("preparation");
-            }}
           />
         )}
 
@@ -236,10 +229,6 @@ export default function StudentDashboard() {
 
         {activeTab === "applications" && (
           <ApplicationsView applications={applications} />
-        )}
-
-        {activeTab === "preparation" && (
-          <PreparationView initialJobId={prepJobId} />
         )}
 
         {activeTab === "progress" && (

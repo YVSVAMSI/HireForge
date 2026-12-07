@@ -992,6 +992,7 @@ async def test_gemini_preparation_workspace_and_removed_endpoints(fake_db, monke
         monkeypatch.delenv("GEMINI_API_URL", raising=False)
         monkeypatch.setattr(gemini_client, "GEMINI_API_KEY", "")
         monkeypatch.setattr(gemini_client, "GEMINI_API_URL", "")
+        monkeypatch.setattr(gemini_client, "_DISCOVERED_MODEL", None)
 
         no_key_res = await client.post(
             f"/api/preparation/{elig_job_id}/chat",
@@ -1001,14 +1002,39 @@ async def test_gemini_preparation_workspace_and_removed_endpoints(fake_db, monke
         assert no_key_res.status_code == 503
         assert "GEMINI_API_KEY" in no_key_res.json()["detail"]
 
-        # 7. Real Gemini REST call succeeds, sends systemInstruction + context, and persists chat history
+        # 7. Real Gemini REST call with ListModels auto-discovery fallback if initial model returns 404
         captured = {}
 
         class FakeResp:
-            status_code = 200
+            def __init__(self, status_code, payload):
+                self.status_code = status_code
+                self._payload = payload
+                self.text = str(payload)
 
             def json(self):
-                return {
+                return self._payload
+
+        def fake_get(url, headers=None, timeout=None):
+            return FakeResp(
+                200,
+                {
+                    "models": [
+                        {
+                            "name": "models/gemini-2.5-flash-custom",
+                            "supportedGenerationMethods": ["generateContent"],
+                        }
+                    ]
+                },
+            )
+
+        def fake_post(url, json=None, headers=None, timeout=None):
+            if "gemini-2.5-flash-custom" not in url:
+                return FakeResp(404, {"error": {"message": "Not found"}})
+            captured["url"] = url
+            captured["payload"] = json
+            return FakeResp(
+                200,
+                {
                     "candidates": [
                         {
                             "content": {
@@ -1018,14 +1044,11 @@ async def test_gemini_preparation_workspace_and_removed_endpoints(fake_db, monke
                             }
                         }
                     ]
-                }
-
-        def fake_post(url, json=None, headers=None, timeout=None):
-            captured["url"] = url
-            captured["payload"] = json
-            return FakeResp()
+                },
+            )
 
         monkeypatch.setenv("GEMINI_API_KEY", "fake-live-key")
+        monkeypatch.setattr(httpx, "get", fake_get)
         monkeypatch.setattr(httpx, "post", fake_post)
 
         chat_res = await client.post(
@@ -1034,6 +1057,7 @@ async def test_gemini_preparation_workspace_and_removed_endpoints(fake_db, monke
             json={"message": "How do I containerize a FastAPI app with Docker?"},
         )
         assert chat_res.status_code == 200
+        assert "gemini-2.5-flash-custom" in captured["url"]
         assert "Acme Robotics" in captured["payload"]["systemInstruction"]["parts"][0]["text"]
         assert "Docker" in captured["payload"]["systemInstruction"]["parts"][0]["text"]
         assert chat_res.json()["reply"].startswith("For Acme Robotics")

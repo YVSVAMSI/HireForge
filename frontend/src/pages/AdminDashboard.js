@@ -419,10 +419,10 @@ export default function AdminDashboard() {
                 </div>
                 <div className="flex items-center gap-2">
                   <label className="cursor-pointer inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[#EAEAEA] bg-white hover:bg-neutral-50 text-xs font-bold transition-colors">
-                    <span>{jdFile ? `Attached: ${jdFile.name}` : "Upload JD PDF / DOCX"}</span>
+                    <span>{jdFile ? `Attached: ${jdFile.name}` : "Upload JD PDF / DOCX / TXT"}</span>
                     <input
                       type="file"
-                      accept=".pdf,.doc,.docx"
+                      accept=".pdf,.doc,.docx,.txt"
                       className="hidden"
                       onChange={(e) => setJdFile(e.target.files?.[0] || null)}
                     />
