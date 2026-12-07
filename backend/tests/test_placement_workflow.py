@@ -20,6 +20,7 @@ from app.routers import career as career_router
 from app.routers import jobs as jobs_router
 from app.routers import notifications as notifications_router
 from app.routers import upload as upload_router
+from app.services.rag import assistant as assistant_service
 from app import dependencies as deps_module
 
 
@@ -105,6 +106,9 @@ class FakeAsyncCollection:
                 if "$set" in update:
                     for k, v in update["$set"].items():
                         doc[k] = deepcopy(v)
+                if "$push" in update:
+                    for k, v in update["$push"].items():
+                        doc.setdefault(k, []).append(deepcopy(v))
                 if "$unset" in update:
                     for k in update["$unset"]:
                         doc.pop(k, None)
@@ -119,6 +123,9 @@ class FakeAsyncCollection:
             if "$set" in update:
                 for k, v in update["$set"].items():
                     new_doc[k] = deepcopy(v)
+            if "$push" in update:
+                for k, v in update["$push"].items():
+                    new_doc.setdefault(k, []).append(deepcopy(v))
             if "_id" not in new_doc:
                 new_doc["_id"] = ObjectId()
             self.docs.append(new_doc)
@@ -152,6 +159,7 @@ class FakeDatabase:
         self.analytics = FakeAsyncCollection()
         self.companies = FakeAsyncCollection()
         self.user_sessions = FakeAsyncCollection()
+        self.conversations = FakeAsyncCollection()
 
 
 class FakeDatabaseService:
@@ -178,6 +186,7 @@ def fake_db(monkeypatch, tmp_path):
         jobs_router,
         notifications_router,
         upload_router,
+        assistant_service,
     ):
         if hasattr(mod, "get_database"):
             monkeypatch.setattr(mod, "get_database", _get_db)
@@ -871,5 +880,97 @@ async def test_unrelated_nptel_certificate_scores_low_and_jd_persists_in_db(fake
         assert ubody["ats"]["mode"] == "jd_unreadable"
         assert ubody["ats"]["score"] == 0
         assert ubody["job_match"]["match_score"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_gemini_career_assistant_rest_and_fallback(fake_db, monkeypatch):
+    from app.services import gemini_client
+
+    student_user = {
+        "_id": ObjectId(),
+        "email": "chat@college.edu",
+        "name": "Chat Student",
+        "role": "student",
+    }
+    fake_db.database.users.docs.append(student_user)
+    fake_db.database.student_profiles.docs.append({
+        "user_id": str(student_user["_id"]),
+        "branch": "CSE",
+        "cgpa": 9.1,
+        "resume": {
+            "ats": {"score": 82},
+            "career_goal": "Software Engineer",
+            "structured_profile": {"skills": ["Python", "SQL"]},
+        },
+    })
+    fake_db.database.applications.docs.append({
+        "_id": ObjectId(),
+        "user_id": str(student_user["_id"]),
+        "company": "Acme Robotics",
+        "title": "SDE",
+        "current_round": "Online Assessment",
+        "status": "In Progress",
+        "missing_skills": ["Docker"],
+    })
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1. Offline fallback must NOT return "SCORE: 70" for career prep questions
+        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+        monkeypatch.delenv("GEMINI_API_URL", raising=False)
+        monkeypatch.setattr(gemini_client, "GEMINI_API_KEY", "")
+        monkeypatch.setattr(gemini_client, "GEMINI_API_URL", "")
+
+        offline_res = await client.post(
+            "/api/assistant/chat",
+            headers=_auth_header(student_user),
+            json={"message": "How should I prepare for Acme Robotics Online Assessment?"},
+        )
+        assert offline_res.status_code == 200
+        assert "SCORE: 70" not in offline_res.json()["response"]
+
+        # 2. Live Gemini REST call using GEMINI_API_URL / GEMINI_API_KEY via httpx.post
+        captured = {}
+
+        class FakeResp:
+            status_code = 200
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {"text": "Focus on Python DSA problems and review Docker fundamentals for Acme Robotics OA."}
+                                ]
+                            }
+                        }
+                    ]
+                }
+
+        def fake_post(url, json=None, headers=None, timeout=None):
+            captured["url"] = url
+            captured["prompt"] = json["contents"][0]["parts"][0]["text"]
+            return FakeResp()
+
+        monkeypatch.setenv(
+            "GEMINI_API_URL",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=test-key",
+        )
+        monkeypatch.setattr(httpx, "post", fake_post)
+
+        live_res = await client.post(
+            "/api/assistant/chat",
+            headers=_auth_header(student_user),
+            json={"message": "How should I prepare for Acme Robotics Online Assessment?"},
+        )
+        assert live_res.status_code == 200
+        assert "Acme Robotics" in captured["prompt"]
+        assert "Docker" in captured["prompt"]
+        assert live_res.json()["response"] == "Focus on Python DSA problems and review Docker fundamentals for Acme Robotics OA."
+
 
 

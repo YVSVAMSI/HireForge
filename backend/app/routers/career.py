@@ -53,11 +53,26 @@ async def assistant_chat(body: ChatRequest, current_user: dict = Depends(get_cur
     profile = await db.database.student_profiles.find_one({"user_id": user_id})
     resume = profile.get("resume") if profile else None
 
-    context = None
+    context_parts = []
+    if profile:
+        context_parts.append(
+            f"Academics: Branch={profile.get('branch')}, CGPA={profile.get('cgpa')}, Backlogs={profile.get('active_backlogs', 0)}"
+        )
     if resume:
         sp = resume.get("structured_profile", {})
-        context = f"Skills: {sp.get('skills', [])}, ATS: {resume.get('ats', {}).get('score', 0)}, Goal: {resume.get('career_goal', 'N/A')}"
-        
+        context_parts.append(
+            f"Skills: {sp.get('skills', [])}, General ATS: {resume.get('ats', {}).get('score', 0)}, Goal: {resume.get('career_goal', 'N/A')}"
+        )
+
+    apps = []
+    async for app in db.database.applications.find({"user_id": user_id}):
+        apps.append(
+            f"{app.get('company')} - {app.get('title')} (Current Round: {app.get('current_round')}, Status: {app.get('status')}, Missing Skills: {app.get('missing_skills', [])})"
+        )
+    if apps:
+        context_parts.append("Active Applications: " + "; ".join(apps[:5]))
+
+    context = " | ".join(context_parts) if context_parts else None
     return await chat(user_id, body.message, context)
 
 @router.get("/assistant/history")
